@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { check as checkForUpdate, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import { api, normalizeError, onEvent } from "./api";
 import { translate, type Lang, type TKey } from "./i18n";
 import type {
@@ -41,6 +43,9 @@ interface Store {
   diagRunning: boolean;
   busy: boolean;
   availability: { youtube: boolean; discord: boolean } | null;
+  appUpdate: { version: string; notes: string | null } | null;
+  appUpdateInstalling: boolean;
+  appUpdateError: string | null;
 
   t: (key: TKey, vars?: Record<string, string | number>) => string;
   lang: () => Lang;
@@ -60,9 +65,13 @@ interface Store {
   pushLog: (entry: LogEntry) => void;
   clearLogs: () => void;
   setUpdateProgress: (p: UpdateProgress | null) => void;
+  checkAppUpdate: (silent?: boolean) => Promise<void>;
+  installAppUpdate: () => Promise<void>;
+  dismissAppUpdate: () => void;
 }
 
 let toastId = 0;
+let pendingUpdate: Update | null = null;
 
 export const useStore = create<Store>((set, get) => ({
   initialized: false,
@@ -80,6 +89,9 @@ export const useStore = create<Store>((set, get) => ({
   diagRunning: false,
   busy: false,
   availability: null,
+  appUpdate: null,
+  appUpdateInstalling: false,
+  appUpdateError: null,
 
   t: (key, vars) => translate(get().lang(), key, vars),
   lang: () => (get().config?.lang as Lang) ?? "ru",
@@ -169,6 +181,15 @@ export const useStore = create<Store>((set, get) => ({
         .getAvailability()
         .then((a) => set({ availability: a }))
         .catch(() => undefined);
+    }
+    // Ask about a new release on startup and periodically while the app runs.
+    if (get().config?.autoUpdateCheck) {
+      window.setTimeout(() => {
+        void get().checkAppUpdate(true);
+      }, 3000);
+      window.setInterval(() => {
+        void get().checkAppUpdate(true);
+      }, 60 * 60 * 1000);
     }
   },
 
@@ -321,6 +342,77 @@ export const useStore = create<Store>((set, get) => ({
       set({ diagRunning: false });
       void get().refreshStatus();
     }
+  },
+
+  checkAppUpdate: async (silent = true) => {
+    if (get().appUpdateInstalling || get().appUpdate) return;
+    try {
+      const update = await checkForUpdate();
+      if (!update) return;
+      if (pendingUpdate) void pendingUpdate.close();
+      pendingUpdate = update;
+      set({
+        appUpdate: { version: update.version, notes: update.body ?? null },
+        appUpdateError: null,
+      });
+    } catch (e) {
+      if (!silent) get().toast("bad", normalizeError(e).message);
+    }
+  },
+
+  installAppUpdate: async () => {
+    const update = pendingUpdate;
+    if (!update || get().appUpdateInstalling) return;
+    set({
+      appUpdateInstalling: true,
+      appUpdateError: null,
+      updateProgress: { phase: "download", percent: 0, received: 0, total: 0 },
+    });
+    let total = 0;
+    let received = 0;
+    try {
+      await update.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+          received = 0;
+          set({
+            updateProgress: { phase: "download", percent: 0, received, total },
+          });
+        } else if (event.event === "Progress") {
+          received += event.data.chunkLength;
+          const percent =
+            total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
+          set({
+            updateProgress: { phase: "download", percent, received, total },
+          });
+        } else {
+          set({
+            updateProgress: {
+              phase: "installing",
+              percent: 100,
+              received,
+              total,
+            },
+          });
+        }
+      });
+      set({ appUpdateInstalling: false });
+      get().toast("ok", get().t("toast.appUpdateInstalled"));
+      await relaunch();
+    } catch (e) {
+      const err = normalizeError(e);
+      set({ appUpdateInstalling: false, appUpdateError: err.message });
+      get().toast("bad", err.message);
+    }
+  },
+
+  dismissAppUpdate: () => {
+    if (get().appUpdateInstalling) return;
+    if (pendingUpdate) {
+      void pendingUpdate.close();
+      pendingUpdate = null;
+    }
+    set({ appUpdate: null, appUpdateError: null });
   },
 
   toast: (kind, text) => {

@@ -4,6 +4,7 @@ import { useStore } from "./store";
 import TitleBar from "./components/TitleBar";
 import NavBar from "./components/NavBar";
 import Toasts from "./components/Toasts";
+import Modal from "./components/Modal";
 import Home from "./screens/Home";
 import Strategies from "./screens/Strategies";
 import Diagnostics from "./screens/Diagnostics";
@@ -17,6 +18,13 @@ export default function App() {
   const initialized = useStore((s) => s.initialized);
   const config = useStore((s) => s.config);
   const screen = useStore((s) => s.screen);
+  const t = useStore((s) => s.t);
+  const appUpdate = useStore((s) => s.appUpdate);
+  const appUpdateInstalling = useStore((s) => s.appUpdateInstalling);
+  const appUpdateError = useStore((s) => s.appUpdateError);
+  const updateProgress = useStore((s) => s.updateProgress);
+  const installAppUpdate = useStore((s) => s.installAppUpdate);
+  const dismissAppUpdate = useStore((s) => s.dismissAppUpdate);
 
   useEffect(() => {
     void init();
@@ -54,6 +62,60 @@ export default function App() {
       <NavBar />
       <Toasts />
       <AnimatePresence>{showOnboarding && <Onboarding />}</AnimatePresence>
+      <Modal
+        open={appUpdate !== null}
+        title={t("update.title")}
+        onClose={() => {
+          if (!appUpdateInstalling) dismissAppUpdate();
+        }}
+      >
+        {appUpdate && (
+          <div className="text-xs">
+            <p className="leading-relaxed">
+              {t("update.available", { version: appUpdate.version })}
+            </p>
+            {appUpdate.notes && (
+              <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap rounded-lg bg-black/5 p-2 text-[11px] dark:bg-white/5">
+                {appUpdate.notes}
+              </pre>
+            )}
+            {appUpdateInstalling && (
+              <div className="mt-3">
+                <div className="h-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                  <div
+                    className="h-full bg-accent transition-all"
+                    style={{ width: `${updateProgress?.percent ?? 0}%` }}
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {t("update.installing")} {updateProgress?.percent ?? 0}%
+                </p>
+              </div>
+            )}
+            {appUpdateError && (
+              <p className="mt-2 break-words text-bad">{appUpdateError}</p>
+            )}
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                className="btn-ghost"
+                disabled={appUpdateInstalling}
+                onClick={dismissAppUpdate}
+              >
+                {t("update.later")}
+              </button>
+              <button
+                className="btn-primary"
+                disabled={appUpdateInstalling}
+                onClick={() => void installAppUpdate()}
+              >
+                {appUpdateInstalling
+                  ? `${t("update.installing")} ${updateProgress?.percent ?? 0}%`
+                  : t("update.install")}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

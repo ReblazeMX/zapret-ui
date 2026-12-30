@@ -94,15 +94,22 @@ pnpm tauri icon src-tauri/icons/icon-source.png
 
 ### Подпись обновлений приложения
 
-Конфиг `tauri-plugin-updater` содержит заглушку ключа подписи (допустимо по ТЗ).
-Для рабочего канала обновлений:
+Канал обновлений — GitHub Releases этого репозитория:
+`https://github.com/ReblazeMX/zapret-ui/releases/latest/download/latest.json`.
+Ключ подписи сгенерирован; приватная часть хранится только локально
+(`%USERPROFILE%\.tauri\zapret-ui.key`, в репозиторий не коммитится), публичная прописана
+в `src-tauri/tauri.conf.json` → `plugins.updater.pubkey`. Сборка с подписью:
 
 ```bat
-pnpm tauri signer generate -w %USERPROFILE%\.tauri\zapret-ui.key
+set TAURI_SIGNING_PRIVATE_KEY=%USERPROFILE%\.tauri\zapret-ui.key
+pnpm tauri build
 ```
 
-Публичный ключ вставить в `src-tauri/tauri.conf.json` → `plugins.updater.pubkey`,
-endpoint заменить на реальный `latest.json` релизов этого приложения.
+`createUpdaterArtifacts` включён, поэтому рядом с установщиком появляется `.sig`.
+Для релиза версия поднимается в `package.json`, `src-tauri/Cargo.toml`,
+`src-tauri/tauri.conf.json`; установщик и `latest.json` (с сигнатурой) загружаются
+в GitHub Release с тегом `vX.Y.Z`. Приложение проверяет обновления при запуске
+(и раз в час, если включена автопроверка) и предлагает установить новую версию.
 
 ## Совместимость с service.bat
 
