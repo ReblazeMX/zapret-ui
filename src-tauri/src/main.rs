@@ -158,6 +158,8 @@ fn main() {
             ipc::clear_discord_cache,
             ipc::get_log_history,
             ipc::open_logs_folder,
+            ipc::list_files,
+            ipc::open_list_file,
             ipc::open_url,
             ipc::get_app_version,
             ipc::restart_strategy,

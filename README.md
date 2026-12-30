@@ -43,6 +43,8 @@ VPN-подобная GUI-оболочка для [Flowseal/zapret-discord-youtub
 - Настройки движка пишутся в те же файлы, что и оригинал: `utils\game_filter.enabled`,
   `utils\youtube_ws.enabled`, `utils\check_updates.enabled`, `lists\ipset-all.txt`
   (режимы none/loaded/any через `.backup`), замена `ACTIVE_*.bin`.
+- В настройках есть раздел «Списки»: показывает доступные `lists\*.txt` с кнопкой
+  «Редактировать», которая открывает файл в системном редакторе по умолчанию (обычно Блокнот).
 - Обновления: пак (zip с GitHub releases, снятие Zone.Identifier, атомарная замена с
   сохранением `*-user.txt` и флагов), IPSet, hosts (diff + копирование + применение),
   само приложение через `tauri-plugin-updater`.

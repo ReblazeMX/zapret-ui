@@ -49,6 +49,14 @@ pub struct FolderCheck {
     pub warnings: Vec<PathWarning>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListFile {
+    pub name: String,
+    pub size: u64,
+    pub modified: Option<i64>,
+}
+
 pub fn current_lang(app: &AppHandle) -> String {
     app.try_state::<Arc<AppState>>()
         .map(|s| s.lang.lock().unwrap().clone())
@@ -643,6 +651,66 @@ pub async fn open_logs_folder(app: AppHandle) -> AppResult<()> {
     let dir = paths::logs_dir()?;
     logging::info(&app, "ui", "opening logs folder");
     shell_open(&dir.to_string_lossy())
+}
+
+#[tauri::command]
+pub async fn list_files(app: AppHandle) -> AppResult<Vec<ListFile>> {
+    let state = state_of(&app);
+    let dir = {
+        let config = state.config.lock().await;
+        paths::require_zapret_dir(&config.zapret_dir)?
+    };
+    let _ = engine_settings::ensure_user_lists(&dir);
+    let lists_dir = dir.join("lists");
+    let mut files = Vec::new();
+    if lists_dir.is_dir() {
+        for entry in std::fs::read_dir(&lists_dir)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.to_lowercase().ends_with(".txt") {
+                continue;
+            }
+            let meta = entry.metadata()?;
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64);
+            files.push(ListFile {
+                name,
+                size: meta.len(),
+                modified,
+            });
+        }
+    }
+    files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(files)
+}
+
+#[tauri::command]
+pub async fn open_list_file(app: AppHandle, name: String) -> AppResult<()> {
+    let state = state_of(&app);
+    let dir = {
+        let config = state.config.lock().await;
+        paths::require_zapret_dir(&config.zapret_dir)?
+    };
+    let lower = name.to_lowercase();
+    if !lower.ends_with(".txt")
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+    {
+        return Err(AppError::Op(format!("invalid list file name: {name}")));
+    }
+    let path = dir.join("lists").join(&name);
+    if !path.is_file() {
+        return Err(AppError::Op(format!("list file not found: {name}")));
+    }
+    logging::info(&app, "ui", format!("opening list file {name}"));
+    shell_open(&path.to_string_lossy())
 }
 
 #[tauri::command]

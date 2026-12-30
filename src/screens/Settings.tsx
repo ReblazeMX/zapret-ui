@@ -9,6 +9,7 @@ import {
   Upload,
   Trash2,
   AlertTriangle,
+  Pencil,
 } from "lucide-react";
 import Modal from "../components/Modal";
 import { api, normalizeError } from "../api";
@@ -17,6 +18,7 @@ import type {
   ActiveFakes,
   GameFilter,
   HostsDiff,
+  ListFile,
   PackVersionInfo,
 } from "../types";
 
@@ -83,6 +85,7 @@ export default function Settings() {
   const [ytMode, setYtMode] = useState("ws-disorder");
   const [ipsetMode, setIpsetMode] = useState("loaded");
   const [fakes, setFakes] = useState<ActiveFakes | null>(null);
+  const [lists, setLists] = useState<ListFile[] | null>(null);
   const [selDiscord, setSelDiscord] = useState("");
   const [selGame, setSelGame] = useState("");
   const [packInfo, setPackInfo] = useState<PackVersionInfo | null>(null);
@@ -114,6 +117,17 @@ export default function Settings() {
         setSelGame(f.game ?? f.available[0]?.name ?? "");
       }).catch(() => undefined);
     }
+  }, [status?.zapretDir]);
+
+  useEffect(() => {
+    if (!status?.zapretDir) {
+      setLists(null);
+      return;
+    }
+    void api
+      .listFiles()
+      .then(setLists)
+      .catch(() => setLists([]));
   }, [status?.zapretDir]);
 
   if (!config) return null;
@@ -671,6 +685,53 @@ export default function Settings() {
             </button>
           )}
         </div>
+      </div>
+
+      <h3 className="section-title">{t("settings.lists")}</h3>
+      <div className="card">
+        <p className="mb-2 text-[10px] text-slate-400">
+          {t("settings.listsHint")}
+        </p>
+        {lists === null && (
+          <p className="text-xs text-slate-400">{t("common.loading")}</p>
+        )}
+        {lists !== null && lists.length === 0 && (
+          <p className="text-xs text-slate-400">{t("settings.listsEmpty")}</p>
+        )}
+        {lists !== null && lists.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            {lists.map((file) => (
+              <div
+                key={file.name}
+                className="flex items-center justify-between gap-2 rounded-lg bg-black/5 px-2 py-1.5 dark:bg-white/5"
+              >
+                <div className="min-w-0">
+                  <div className="truncate font-mono text-[11px]">
+                    {file.name}
+                  </div>
+                  {file.modified !== null && (
+                    <div className="text-[10px] text-slate-400">
+                      {new Date(file.modified * 1000).toLocaleString()}
+                    </div>
+                  )}
+                </div>
+                <button
+                  className="btn-ghost shrink-0 px-2 py-1 text-xs"
+                  onClick={() => {
+                    void api
+                      .openListFile(file.name)
+                      .catch((e) =>
+                        toast("bad", normalizeError(e).message)
+                      );
+                  }}
+                >
+                  <Pencil size={12} />
+                  {t("settings.editList")}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <h3 className="section-title">{t("settings.tools")}</h3>

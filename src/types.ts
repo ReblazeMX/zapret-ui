@@ -113,6 +113,12 @@ export interface HostsDiff {
   needsUpdate: boolean;
 }
 
+export interface ListFile {
+  name: string;
+  size: number;
+  modified: number | null;
+}
+
 export interface FakeFile {
   name: string;
   sha256: string;
