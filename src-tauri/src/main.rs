@@ -127,6 +127,7 @@ fn main() {
             ipc::get_config,
             ipc::set_config,
             ipc::get_status,
+            ipc::get_availability,
             ipc::validate_zapret_folder,
             ipc::set_zapret_dir,
             ipc::download_pack,

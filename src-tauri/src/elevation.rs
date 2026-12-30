@@ -26,9 +26,10 @@ pub struct TestTarget {
     pub name: String,
     pub url: Option<String>,
     pub ping: Option<String>,
-    /// Optional DoH-resolved IPv4 address for `url` (avoids poisoned system DNS).
+    /// DoH-resolved IPv4 addresses for `url` (avoids poisoned system DNS and
+    /// lets the tester retry over another address when one path is flaky).
     #[serde(default)]
-    pub ip: Option<String>,
+    pub ips: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

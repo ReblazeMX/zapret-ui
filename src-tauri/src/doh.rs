@@ -57,6 +57,7 @@ fn doh_client(doh_host: &str, doh_ip: &str) -> Option<reqwest::Client> {
         .connect_timeout(Duration::from_secs(3))
         .no_proxy()
         .user_agent("ZapretUI/1.0")
+        .use_native_tls()
         .resolve(doh_host, addr)
         .build()
         .ok()
@@ -102,35 +103,63 @@ pub async fn resolve(host: &str) -> Vec<IpAddr> {
     Vec::new()
 }
 
-pub async fn resolve_first(host: &str) -> Option<IpAddr> {
-    resolve(host).await.into_iter().next()
-}
-
-/// Build an HTTP client whose connections to `hosts` use DoH-resolved IPs.
-/// Hosts that fail DoH resolution fall back to the system resolver.
-pub async fn client_for_hosts(
-    hosts: &[&str],
+fn client_with_ip(
+    host: &str,
+    ip: IpAddr,
     timeout_secs: u64,
     connect_timeout_secs: u64,
     user_agent: &str,
-) -> reqwest::Client {
-    let mut builder = reqwest::Client::builder()
+) -> Option<reqwest::Client> {
+    reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
         .connect_timeout(Duration::from_secs(connect_timeout_secs))
         .no_proxy()
-        .user_agent(user_agent);
-    let resolved = futures_util::future::join_all(
-        hosts
-            .iter()
-            .map(|host| async move { (*host, resolve_first(host).await) }),
-    )
-    .await;
-    for (host, ip) in resolved {
-        if let Some(ip) = ip {
-            builder = builder.resolve(host, SocketAddr::new(ip, 443));
+        .user_agent(user_agent)
+        .use_native_tls()
+        .resolve(host, SocketAddr::new(ip, 443))
+        .build()
+        .ok()
+}
+
+/// Check that `https://<host>/` answers. Connections are spread over several
+/// DoH-resolved addresses in parallel: single YouTube IPs are often flaky
+/// (one times out while another answers), which used to show "YouTube: not
+/// working" even though the site opened fine in a browser.
+pub async fn probe_host(host: &str, timeout_secs: u64) -> bool {
+    let url = format!("https://{host}/");
+    let connect_timeout = timeout_secs.saturating_sub(2).max(2);
+    let mut clients: Vec<reqwest::Client> = Vec::new();
+    for ip in resolve(host).await.into_iter().take(4) {
+        if let Some(client) =
+            client_with_ip(host, ip, timeout_secs, connect_timeout, "curl/8.0")
+        {
+            clients.push(client);
         }
     }
-    builder.build().unwrap_or_else(|_| reqwest::Client::new())
+    if clients.is_empty() {
+        // DoH failed: fall back to the system resolver.
+        if let Ok(client) = reqwest::Client::builder()
+            .timeout(Duration::from_secs(timeout_secs))
+            .connect_timeout(Duration::from_secs(connect_timeout))
+            .no_proxy()
+            .user_agent("curl/8.0")
+            .use_native_tls()
+            .build()
+        {
+            clients.push(client);
+        }
+    }
+    if clients.is_empty() {
+        return false;
+    }
+    let futures = clients.iter().map(|client| {
+        let url = url.clone();
+        async move { client.get(&url).send().await.is_ok() }
+    });
+    futures_util::future::join_all(futures)
+        .await
+        .into_iter()
+        .any(|ok| ok)
 }
 
 #[cfg(test)]
@@ -149,5 +178,16 @@ mod tests {
         );
         assert_eq!(host_from_url("https://[::1]:443/").as_deref(), Some("::1"));
         assert_eq!(host_from_url("not a url"), None);
+    }
+
+    // Manual live check (requires network + a working strategy):
+    // cargo test --manifest-path src-tauri/Cargo.toml live_probe -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn live_probe() {
+        let ips = resolve("www.youtube.com").await;
+        println!("www.youtube.com resolved via DoH to: {ips:?}");
+        println!("discord probe: {}", probe_host("discord.com", 6).await);
+        println!("youtube probe: {}", probe_host("www.youtube.com", 6).await);
     }
 }

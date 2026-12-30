@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -682,25 +683,42 @@ fn test_strategies(
     work_dir: &Path,
 ) -> Vec<serde_json::Value> {
     let cancelled = || cancel_path.map(|p| Path::new(p).exists()).unwrap_or(false);
-    let mut client_builder = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .connect_timeout(Duration::from_secs(3))
-        .no_proxy()
-        .user_agent("curl/8.0");
-    // Use DoH-resolved addresses supplied by the GUI, so ISP DNS poisoning
-    // does not make healthy strategies look broken.
+    // One blocking client per DoH-resolved address: ISP DNS poisoning is
+    // bypassed, and a flaky address can be retried over another one.
+    let mut url_clients: HashMap<String, Vec<reqwest::blocking::Client>> = HashMap::new();
     for target in targets {
-        if let (Some(url), Some(ip)) = (&target.url, &target.ip) {
-            if let (Some(host), Ok(ip)) = (
-                crate::doh::host_from_url(url),
-                ip.parse::<std::net::IpAddr>(),
-            ) {
-                client_builder =
-                    client_builder.resolve(&host, std::net::SocketAddr::new(ip, 443));
+        let Some(url) = &target.url else { continue };
+        let host = crate::doh::host_from_url(url);
+        let mut clients = Vec::new();
+        for ip in target.ips.iter().take(3) {
+            if let (Some(host), Ok(ip)) = (host.as_deref(), ip.parse::<std::net::IpAddr>()) {
+                if let Ok(client) = reqwest::blocking::Client::builder()
+                    .timeout(Duration::from_secs(5))
+                    .connect_timeout(Duration::from_secs(3))
+                    .no_proxy()
+                    .user_agent("curl/8.0")
+                    .use_native_tls()
+                    .resolve(host, std::net::SocketAddr::new(ip, 443))
+                    .build()
+                {
+                    clients.push(client);
+                }
             }
         }
+        if clients.is_empty() {
+            if let Ok(client) = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .connect_timeout(Duration::from_secs(3))
+                .no_proxy()
+                .user_agent("curl/8.0")
+                .use_native_tls()
+                .build()
+            {
+                clients.push(client);
+            }
+        }
+        url_clients.insert(url.clone(), clients);
     }
-    let client = client_builder.build();
 
     let mut results = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
@@ -812,28 +830,28 @@ fn test_strategies(
             let tag = format!("t{index}_{t_index}");
             let (ok, detail, ms) = if let Some(url) = &target.url {
                 url_count += 1;
-                let mut result = match &client {
-                    Ok(c) => check_url(c, url),
-                    Err(e) => (false, format!("http client error: {e}"), 0),
+                let empty = Vec::new();
+                let clients = url_clients.get(url).unwrap_or(&empty);
+                let mut result = match clients.first() {
+                    Some(client) => check_url(client, url),
+                    None => (false, "http client unavailable".to_string(), 0),
                 };
                 // Transient resets/timeouts right after startup are common.
-                // Retry a failed HTTPS probe a couple of times before
-                // declaring the target unavailable.
-                let mut retry = 0;
+                // Retry over the other resolved addresses before declaring
+                // the target unavailable.
+                let mut attempt = 0;
+                let max_attempts = clients.len().max(1) + 1;
                 while !result.0
-                    && retry < 2
+                    && attempt + 1 < max_attempts
                     && !cancelled()
                     && started_at.elapsed() + Duration::from_secs(6) < budget
                 {
                     if child.try_wait().ok().flatten().is_some() {
                         break;
                     }
-                    retry += 1;
+                    attempt += 1;
                     std::thread::sleep(Duration::from_millis(350));
-                    match &client {
-                        Ok(c) => result = check_url(c, url),
-                        Err(_) => break,
-                    }
+                    result = check_url(&clients[attempt % clients.len()], url);
                 }
                 result
             } else if let Some(ip) = &target.ping {

@@ -157,6 +157,19 @@ export const useStore = create<Store>((set, get) => ({
     void onEvent("status-changed", () => {
       void get().refreshStatus();
     });
+    // The startup probe may have fired before the listeners were registered;
+    // ask for the current result explicitly when the service is already up.
+    const current = get().status;
+    if (
+      current &&
+      current.service.state === "RUNNING" &&
+      current.service.winwsRunning
+    ) {
+      void api
+        .getAvailability()
+        .then((a) => set({ availability: a }))
+        .catch(() => undefined);
+    }
   },
 
   refreshStatus: async () => {

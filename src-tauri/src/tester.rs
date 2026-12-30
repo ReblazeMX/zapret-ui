@@ -86,14 +86,14 @@ pub fn parse_targets(dir: &Path) -> Vec<TestTarget> {
                         name: key,
                         url: None,
                         ping: Some(ip.trim().to_string()),
-                        ip: None,
+                        ips: Vec::new(),
                     });
                 } else {
                     targets.push(TestTarget {
                         name: key,
                         url: Some(value),
                         ping: None,
-                        ip: None,
+                        ips: Vec::new(),
                     });
                 }
             }
@@ -105,7 +105,7 @@ pub fn parse_targets(dir: &Path) -> Vec<TestTarget> {
                 name: name.to_string(),
                 url: Some(url.to_string()),
                 ping: None,
-                ip: None,
+                ips: Vec::new(),
             });
         }
     }
@@ -256,23 +256,27 @@ pub async fn run_tests(
     let mut targets = parse_targets(dir);
     // Resolve HTTPS target hosts through DoH: system DNS is often poisoned,
     // which used to mark YouTube (and other hosts) as unreachable even when
-    // the strategy itself worked.
+    // the strategy itself worked. Keep several addresses so the tester can
+    // retry over another one when a single path is flaky.
     let resolved = futures_util::future::join_all(targets.iter().map(|target| async {
         match target
             .url
             .as_deref()
             .and_then(crate::doh::host_from_url)
         {
-            Some(host) => crate::doh::resolve_first(&host)
+            Some(host) => crate::doh::resolve(&host)
                 .await
-                .map(|ip| ip.to_string()),
-            None => None,
+                .into_iter()
+                .take(3)
+                .map(|ip| ip.to_string())
+                .collect::<Vec<_>>(),
+            None => Vec::new(),
         }
     }))
     .await;
-    for (target, ip) in targets.iter_mut().zip(resolved) {
-        if target.ip.is_none() {
-            target.ip = ip;
+    for (target, ips) in targets.iter_mut().zip(resolved) {
+        if target.ips.is_empty() {
+            target.ips = ips;
         }
     }
     let progress_path = paths::app_dir()?.join(format!(

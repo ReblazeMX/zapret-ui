@@ -37,6 +37,8 @@ export const api = {
   getConfig: () => call<AppConfig>("get_config"),
   setConfig: (config: AppConfig) => call<AppConfig>("set_config", { config }),
   getStatus: () => call<FullStatus>("get_status"),
+  getAvailability: () =>
+    call<{ youtube: boolean; discord: boolean }>("get_availability"),
   validateFolder: (path: string) =>
     call<{ valid: boolean; warnings: { code: string; detail: string }[] }>(
       "validate_zapret_folder",

@@ -121,23 +121,50 @@ fn progress(app: &AppHandle, step: &str, detail: &str) {
     );
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Availability {
+    pub youtube: bool,
+    pub discord: bool,
+}
+
+async fn compute_availability() -> Availability {
+    // DoH resolution + several addresses in parallel: a single YouTube IP or
+    // single attempt is often flaky even though the site works in a browser.
+    let (discord, youtube) = tokio::join!(
+        crate::doh::probe_host("discord.com", 6),
+        crate::doh::probe_host("www.youtube.com", 6),
+    );
+    Availability { youtube, discord }
+}
+
 pub async fn probe_availability(app: &AppHandle) {
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    // Resolve through DoH: system DNS may be poisoned (e.g. YouTube does not
-    // resolve), while the browser with Secure DNS opens the site fine.
-    let client = crate::doh::client_for_hosts(
-        &["discord.com", "www.youtube.com"],
-        6,
-        4,
-        "curl/8.0",
-    )
-    .await;
-    let discord = client.get("https://discord.com").send().await.is_ok();
-    let youtube = client.get("https://www.youtube.com").send().await.is_ok();
-    let _ = app.emit(
-        "availability",
-        json!({ "discord": discord, "youtube": youtube }),
+    let availability = compute_availability().await;
+    logging::info(
+        app,
+        "probe",
+        format!(
+            "discord={} youtube={}",
+            availability.discord, availability.youtube
+        ),
     );
+    let _ = app.emit("availability", availability);
+}
+
+#[tauri::command]
+pub async fn get_availability(app: AppHandle) -> AppResult<Availability> {
+    let availability = compute_availability().await;
+    logging::info(
+        &app,
+        "probe",
+        format!(
+            "discord={} youtube={}",
+            availability.discord, availability.youtube
+        ),
+    );
+    let _ = app.emit("availability", availability.clone());
+    Ok(availability)
 }
 
 pub async fn do_connect(app: &AppHandle, strategy: Option<String>) -> AppResult<FullStatus> {
@@ -390,6 +417,10 @@ pub async fn test_strategy(app: AppHandle, file: String) -> AppResult<StrategyTe
         .next()
         .ok_or_else(|| AppError::Op("no test result".into()))?;
     let _ = emit_status(&app).await;
+    let probe_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        probe_availability(&probe_app).await;
+    });
     Ok(result)
 }
 
