@@ -65,7 +65,7 @@ interface Store {
   pushLog: (entry: LogEntry) => void;
   clearLogs: () => void;
   setUpdateProgress: (p: UpdateProgress | null) => void;
-  checkAppUpdate: (silent?: boolean) => Promise<void>;
+  checkAppUpdate: (silent?: boolean) => Promise<"available" | "latest" | "error">;
   installAppUpdate: () => Promise<void>;
   dismissAppUpdate: () => void;
 }
@@ -345,18 +345,21 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   checkAppUpdate: async (silent = true) => {
-    if (get().appUpdateInstalling || get().appUpdate) return;
+    if (get().appUpdateInstalling) return "error";
+    if (get().appUpdate) return "available";
     try {
       const update = await checkForUpdate();
-      if (!update) return;
+      if (!update) return "latest";
       if (pendingUpdate) void pendingUpdate.close();
       pendingUpdate = update;
       set({
         appUpdate: { version: update.version, notes: update.body ?? null },
         appUpdateError: null,
       });
+      return "available";
     } catch (e) {
       if (!silent) get().toast("bad", normalizeError(e).message);
+      return "error";
     }
   },
 

@@ -81,15 +81,18 @@ export default function App() {
             )}
             {appUpdateInstalling && (
               <div className="mt-3">
+                <p className="mb-1 text-[11px] text-slate-400">
+                  {updateProgress?.phase === "installing"
+                    ? t("update.installing")
+                    : t("update.downloading")}{" "}
+                  {updateProgress?.percent ?? 0}%
+                </p>
                 <div className="h-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
                   <div
                     className="h-full bg-accent transition-all"
                     style={{ width: `${updateProgress?.percent ?? 0}%` }}
                   />
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">
-                  {t("update.installing")} {updateProgress?.percent ?? 0}%
-                </p>
               </div>
             )}
             {appUpdateError && (
@@ -109,7 +112,11 @@ export default function App() {
                 onClick={() => void installAppUpdate()}
               >
                 {appUpdateInstalling
-                  ? `${t("update.installing")} ${updateProgress?.percent ?? 0}%`
+                  ? `${
+                      updateProgress?.phase === "installing"
+                        ? t("update.installing")
+                        : t("update.downloading")
+                    } ${updateProgress?.percent ?? 0}%`
                   : t("update.install")}
               </button>
             </div>

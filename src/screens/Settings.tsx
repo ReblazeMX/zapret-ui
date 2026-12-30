@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { check } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
 import {
   FolderOpen,
   Download,
@@ -76,6 +74,11 @@ export default function Settings() {
   const updateProgress = useStore((s) => s.updateProgress);
   const setUpdateProgress = useStore((s) => s.setUpdateProgress);
   const busy = useStore((s) => s.busy);
+  const appUpdate = useStore((s) => s.appUpdate);
+  const appUpdateInstalling = useStore((s) => s.appUpdateInstalling);
+  const appUpdateError = useStore((s) => s.appUpdateError);
+  const storeCheckAppUpdate = useStore((s) => s.checkAppUpdate);
+  const storeInstallAppUpdate = useStore((s) => s.installAppUpdate);
 
   const [gf, setGf] = useState<GameFilter>({
     mode: "disabled",
@@ -95,7 +98,6 @@ export default function Settings() {
   const [hostsOpen, setHostsOpen] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
-  const [appUpdate, setAppUpdate] = useState<{ version: string } | null>(null);
   const [appUpdateMsg, setAppUpdateMsg] = useState<string | null>(null);
   const [checkingApp, setCheckingApp] = useState(false);
 
@@ -258,31 +260,11 @@ export default function Settings() {
   const checkAppUpdate = async () => {
     setCheckingApp(true);
     setAppUpdateMsg(null);
-    try {
-      const update = await check();
-      if (update) {
-        setAppUpdate({ version: update.version });
-      } else {
-        setAppUpdateMsg(t("settings.appUpdateLatest"));
-      }
-    } catch {
+    const result = await storeCheckAppUpdate(true);
+    if (result === "latest") setAppUpdateMsg(t("settings.appUpdateLatest"));
+    else if (result === "error")
       setAppUpdateMsg(t("settings.appUpdateStub"));
-    } finally {
-      setCheckingApp(false);
-    }
-  };
-
-  const installAppUpdate = async () => {
-    try {
-      const update = await check();
-      if (update) {
-        await update.downloadAndInstall();
-        toast("ok", t("toast.appUpdateInstalled"));
-        await relaunch();
-      }
-    } catch {
-      setAppUpdateMsg(t("settings.appUpdateStub"));
-    }
+    setCheckingApp(false);
   };
 
   const importBat = async () => {
@@ -666,10 +648,12 @@ export default function Settings() {
             <span>{t("settings.appUpdate")}</span>
             <button
               className="btn-ghost px-2 py-1 text-xs"
-              disabled={checkingApp}
+              disabled={checkingApp || appUpdateInstalling}
               onClick={() => void checkAppUpdate()}
             >
-              {t("settings.checkAppUpdate")}
+              {checkingApp
+                ? t("settings.checkingAppUpdate")
+                : t("settings.checkAppUpdate")}
             </button>
           </div>
           {appUpdateMsg && (
@@ -678,11 +662,32 @@ export default function Settings() {
           {appUpdate && (
             <button
               className="btn-primary mt-2 w-full text-xs"
-              onClick={() => void installAppUpdate()}
+              disabled={appUpdateInstalling}
+              onClick={() => void storeInstallAppUpdate()}
             >
-              {t("settings.appUpdateAvailable", { version: appUpdate.version })} —{" "}
-              {t("settings.appUpdateInstall")}
+              {appUpdateInstalling
+                ? `${
+                    updateProgress?.phase === "installing"
+                      ? t("update.installing")
+                      : t("update.downloading")
+                  } ${updateProgress?.percent ?? 0}%`
+                : `${t("settings.appUpdateAvailable", {
+                    version: appUpdate.version,
+                  })} — ${t("settings.appUpdateInstall")}`}
             </button>
+          )}
+          {appUpdateInstalling && updateProgress && (
+            <div className="mt-2 h-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+              <div
+                className="h-full bg-accent transition-all"
+                style={{ width: `${updateProgress.percent}%` }}
+              />
+            </div>
+          )}
+          {appUpdateError && (
+            <p className="mt-1 break-words text-[11px] text-bad">
+              {appUpdateError}
+            </p>
           )}
         </div>
       </div>
@@ -709,11 +714,6 @@ export default function Settings() {
                   <div className="truncate font-mono text-[11px]">
                     {file.name}
                   </div>
-                  {file.modified !== null && (
-                    <div className="text-[10px] text-slate-400">
-                      {new Date(file.modified * 1000).toLocaleString()}
-                    </div>
-                  )}
                 </div>
                 <button
                   className="btn-ghost shrink-0 px-2 py-1 text-xs"

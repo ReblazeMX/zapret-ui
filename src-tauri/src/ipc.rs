@@ -6,6 +6,9 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_autostart::ManagerExt;
 use windows::core::PCWSTR;
+use windows::Win32::System::Registry::{
+    RegGetValueW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, RRF_RT_REG_SZ,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -646,6 +649,70 @@ fn shell_open(target: &str) -> AppResult<()> {
     Ok(())
 }
 
+fn reg_sz_value(root: HKEY, subkey: &str, value: Option<&str>) -> Option<String> {
+    let subkey_w: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+    let value_w: Vec<u16> = value
+        .map(|v| v.encode_utf16().chain(std::iter::once(0)).collect())
+        .unwrap_or_default();
+    let value_ptr = if value.is_some() {
+        PCWSTR(value_w.as_ptr())
+    } else {
+        PCWSTR::null()
+    };
+    let mut buf = [0u16; 2048];
+    let mut len = (buf.len() * 2) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            PCWSTR(subkey_w.as_ptr()),
+            value_ptr,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut len),
+        )
+    };
+    if status.is_ok() {
+        let chars = (len as usize / 2).saturating_sub(1);
+        Some(String::from_utf16_lossy(&buf[..chars.min(buf.len())]))
+    } else {
+        None
+    }
+}
+
+/// Executable name of the default `.txt` handler, e.g. "Code.exe" or "NOTEPAD.EXE".
+fn default_text_handler_exe() -> Option<String> {
+    let prog_id = reg_sz_value(
+        HKEY_CURRENT_USER,
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.txt\\UserChoice",
+        Some("ProgId"),
+    )
+    .or_else(|| reg_sz_value(HKEY_CLASSES_ROOT, ".txt", None))?;
+    let command = reg_sz_value(
+        HKEY_CLASSES_ROOT,
+        &format!("{prog_id}\\shell\\open\\command"),
+        None,
+    )?;
+    let command = command.trim();
+    let exe = if let Some(rest) = command.strip_prefix('"') {
+        rest.split('"').next()?
+    } else {
+        command.split_whitespace().next()?
+    };
+    std::path::Path::new(exe)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.to_string())
+}
+
+fn open_with_notepad(path: &Path) -> AppResult<()> {
+    std::process::Command::new("notepad.exe")
+        .arg(path)
+        .spawn()
+        .map_err(|e| AppError::Op(format!("cannot start notepad: {e}")))?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn open_logs_folder(app: AppHandle) -> AppResult<()> {
     let dir = paths::logs_dir()?;
@@ -710,7 +777,32 @@ pub async fn open_list_file(app: AppHandle, name: String) -> AppResult<()> {
         return Err(AppError::Op(format!("list file not found: {name}")));
     }
     logging::info(&app, "ui", format!("opening list file {name}"));
-    shell_open(&path.to_string_lossy())
+    let handler_exe = default_text_handler_exe();
+    shell_open(&path.to_string_lossy())?;
+    if let Some(exe) = handler_exe {
+        // A broken file association can report success while the editor exits
+        // immediately (e.g. VS Code failing to start). Give the handler a
+        // moment to appear, then fall back to the built-in Notepad.
+        let mut started = service::find_process(&exe).is_some();
+        if !started {
+            for _ in 0..8 {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                if service::find_process(&exe).is_some() {
+                    started = true;
+                    break;
+                }
+            }
+        }
+        if !started {
+            logging::warn(
+                &app,
+                "ui",
+                format!("default editor {exe} did not start; opening with notepad"),
+            );
+            open_with_notepad(&path)?;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
