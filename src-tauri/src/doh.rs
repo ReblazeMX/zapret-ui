@@ -190,4 +190,36 @@ mod tests {
         println!("discord probe: {}", probe_host("discord.com", 6).await);
         println!("youtube probe: {}", probe_host("www.youtube.com", 6).await);
     }
+
+    // cargo test --manifest-path src-tauri/Cargo.toml live_github_manifest -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn live_github_manifest() {
+        let url = "https://github.com/ReblazeMX/zapret-ui/releases/latest/download/latest.json";
+        for (name, native) in [("rustls", false), ("native-tls", true)] {
+            let mut builder = reqwest::Client::builder()
+                .user_agent("tauri-plugin-updater/2.14.1")
+                .timeout(Duration::from_secs(20));
+            builder = if native {
+                builder.use_native_tls()
+            } else {
+                builder.use_rustls_tls()
+            };
+            let client = builder.build().unwrap();
+            match client
+                .get(url)
+                .header("accept", "application/json")
+                .send()
+                .await
+            {
+                Ok(response) => println!(
+                    "{name}: status={} content_type={:?} location={:?}",
+                    response.status(),
+                    response.headers().get("content-type"),
+                    response.headers().get("location")
+                ),
+                Err(error) => println!("{name}: ERROR {error:?}"),
+            }
+        }
+    }
 }
