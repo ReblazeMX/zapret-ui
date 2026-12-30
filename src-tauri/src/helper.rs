@@ -407,12 +407,8 @@ fn execute_op(op: &HelperOp, work_dir: &Path, idx: usize, progress_path: Option<
                 work_dir,
                 &tag,
             );
-            let lower = shown.stdout.to_lowercase();
-            let enabled = lower
-                .lines()
-                .find(|l| l.contains("timestamps"))
-                .map(|l| l.contains("enabled"))
-                .unwrap_or(false);
+            let enabled =
+                crate::diagnostics::tcp_timestamps_enabled_in_output(&shown.stdout);
             if enabled {
                 return OpResult {
                     ok: true,
@@ -474,16 +470,43 @@ fn execute_op(op: &HelperOp, work_dir: &Path, idx: usize, progress_path: Option<
         }
         HelperOp::DeleteDir { path } => {
             let command = format!("delete_dir {path}");
-            let result = if Path::new(path).is_dir() {
-                std::fs::remove_dir_all(path)
-            } else {
-                Ok(())
-            };
+            let p = Path::new(path);
+            let mut ok = !p.is_dir();
+            let mut last_err = None;
+            if p.is_dir() {
+                // A process that was just terminated (e.g. Discord) may still
+                // hold its cache files for a moment; retry instead of
+                // reporting a bogus success.
+                for _ in 0..10 {
+                    if !p.is_dir() {
+                        ok = true;
+                        break;
+                    }
+                    match std::fs::remove_dir_all(p) {
+                        Ok(()) => {
+                            ok = true;
+                            break;
+                        }
+                        Err(e) => last_err = Some(e.to_string()),
+                    }
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+                if !ok && !p.is_dir() {
+                    ok = true;
+                }
+            }
             OpResult {
-                ok: result.is_ok(),
+                ok,
                 command,
                 value: json!({}),
-                error: result.err().map(|e| e.to_string()),
+                error: if ok {
+                    None
+                } else {
+                    Some(
+                        last_err
+                            .unwrap_or_else(|| "directory is still in use".to_string()),
+                    )
+                },
             }
         }
         HelperOp::CopyTree { src, dst, preserve } => {

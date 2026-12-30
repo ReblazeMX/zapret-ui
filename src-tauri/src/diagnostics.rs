@@ -82,6 +82,19 @@ fn reg_dword_hkcu(subkey: &str, value: &str) -> Option<u32> {
     }
 }
 
+/// Parse `netsh interface tcp show global` output, stable across locales.
+/// netsh is localized (e.g. Russian CP866 when redirected), so do not rely on
+/// the English word "timestamps": the RFC number is present in every locale
+/// ("RFC 1323 Timestamps" / "Метки времени RFC 1323").
+pub fn tcp_timestamps_enabled_in_output(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower
+        .lines()
+        .find(|line| line.contains("1323") || line.contains("timestamps"))
+        .map(|line| line.contains("enabled"))
+        .unwrap_or(false)
+}
+
 async fn tcp_timestamps_enabled() -> AppResult<bool> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let output = tokio::time::timeout(
@@ -93,12 +106,9 @@ async fn tcp_timestamps_enabled() -> AppResult<bool> {
     )
     .await
     .map_err(|_| AppError::Op("netsh timed out".into()))??;
-    let text = String::from_utf8_lossy(&output.stdout).to_lowercase();
-    Ok(text
-        .lines()
-        .find(|l| l.contains("timestamps"))
-        .map(|l| l.contains("enabled"))
-        .unwrap_or(false))
+    Ok(tcp_timestamps_enabled_in_output(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
 }
 
 async fn doh_configured() -> AppResult<bool> {
@@ -347,7 +357,9 @@ pub async fn build_fix(fix_id: &str, zapret_dir: Option<&Path>) -> AppResult<Vec
             ],
         }));
         for dir in discord_cache_dirs() {
-            ops.push(OpCall::optional(HelperOp::DeleteDir {
+            // Required: if a cache directory is still locked the user must
+            // see an error instead of a silent "fixed" toast.
+            ops.push(OpCall::new(HelperOp::DeleteDir {
                 path: dir.to_string_lossy().to_string(),
             }));
         }
@@ -356,4 +368,23 @@ pub async fn build_fix(fix_id: &str, zapret_dir: Option<&Path>) -> AppResult<Vec
         return Err(AppError::Op(format!("unknown fix: {fix_id}")));
     }
     Ok(ops)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_tcp_timestamps_in_english_and_russian_output() {
+        assert!(tcp_timestamps_enabled_in_output(
+            "RFC 1323 Timestamps                 : enabled \n"
+        ));
+        assert!(tcp_timestamps_enabled_in_output(
+            "Метки времени RFC 1323                 : enabled \n"
+        ));
+        assert!(!tcp_timestamps_enabled_in_output(
+            "RFC 1323 Timestamps                 : disabled \n"
+        ));
+        assert!(!tcp_timestamps_enabled_in_output("garbage"));
+    }
 }
