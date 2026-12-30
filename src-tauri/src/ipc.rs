@@ -121,18 +121,17 @@ fn progress(app: &AppHandle, step: &str, detail: &str) {
     );
 }
 
-async fn probe_availability(app: &AppHandle) {
+pub async fn probe_availability(app: &AppHandle) {
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(6))
-        .connect_timeout(std::time::Duration::from_secs(4))
-        .no_proxy()
-        .user_agent("curl/8.0")
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return,
-    };
+    // Resolve through DoH: system DNS may be poisoned (e.g. YouTube does not
+    // resolve), while the browser with Secure DNS opens the site fine.
+    let client = crate::doh::client_for_hosts(
+        &["discord.com", "www.youtube.com"],
+        6,
+        4,
+        "curl/8.0",
+    )
+    .await;
     let discord = client.get("https://discord.com").send().await.is_ok();
     let youtube = client.get("https://www.youtube.com").send().await.is_ok();
     let _ = app.emit(

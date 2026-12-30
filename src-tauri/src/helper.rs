@@ -682,12 +682,25 @@ fn test_strategies(
     work_dir: &Path,
 ) -> Vec<serde_json::Value> {
     let cancelled = || cancel_path.map(|p| Path::new(p).exists()).unwrap_or(false);
-    let client = reqwest::blocking::Client::builder()
+    let mut client_builder = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(5))
         .connect_timeout(Duration::from_secs(3))
         .no_proxy()
-        .user_agent("curl/8.0")
-        .build();
+        .user_agent("curl/8.0");
+    // Use DoH-resolved addresses supplied by the GUI, so ISP DNS poisoning
+    // does not make healthy strategies look broken.
+    for target in targets {
+        if let (Some(url), Some(ip)) = (&target.url, &target.ip) {
+            if let (Some(host), Ok(ip)) = (
+                crate::doh::host_from_url(url),
+                ip.parse::<std::net::IpAddr>(),
+            ) {
+                client_builder =
+                    client_builder.resolve(&host, std::net::SocketAddr::new(ip, 443));
+            }
+        }
+    }
+    let client = client_builder.build();
 
     let mut results = Vec::new();
     for (index, entry) in entries.iter().enumerate() {

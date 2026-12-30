@@ -3,6 +3,7 @@
 mod autoselect;
 mod config;
 mod diagnostics;
+mod doh;
 mod elevation;
 mod engine_settings;
 mod error;
@@ -24,6 +25,13 @@ use tauri::Manager;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(pos) = args.iter().position(|a| a == "--broker") {
+        let code = match args.get(pos + 1) {
+            Some(dir) => elevation::run_broker(std::path::Path::new(dir)),
+            None => 1,
+        };
+        std::process::exit(code);
+    }
     if let Some(pos) = args.iter().position(|a| a == "--helper") {
         let code = match args.get(pos + 1) {
             Some(dir) => helper::run(std::path::Path::new(dir)),
@@ -85,7 +93,20 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 loop {
                     let _ = ipc::emit_status(&poll_handle).await;
+                    elevation::touch_broker();
                     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                }
+            });
+            // When the app starts while the zapret service is already running,
+            // probe real availability right away (system DNS may be poisoned,
+            // so the probe resolves hosts through DoH).
+            let probe_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                if let Ok(status) = service::query_status() {
+                    if status.state == "RUNNING" && status.winws_running {
+                        ipc::probe_availability(&probe_handle).await;
+                    }
                 }
             });
             Ok(())
