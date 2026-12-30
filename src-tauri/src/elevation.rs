@@ -268,6 +268,21 @@ pub fn run_broker(root: &Path) -> i32 {
     if std::fs::create_dir_all(&requests_dir).is_err() {
         return 1;
     }
+    // Keep the heartbeat fresh even while a long request (e.g. a strategy
+    // sweep) is running. Otherwise the GUI mistakes a busy broker for a dead
+    // one and spawns a second elevated helper — another UAC prompt, and the
+    // same request may be executed twice.
+    let running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let heartbeat_thread = {
+        let running = running.clone();
+        let heartbeat = heartbeat.clone();
+        std::thread::spawn(move || {
+            while running.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = std::fs::write(&heartbeat, "alive");
+                std::thread::sleep(Duration::from_millis(400));
+            }
+        })
+    };
     loop {
         let alive = file_age(&keepalive)
             .map(|age| age < Duration::from_secs(45))
@@ -275,7 +290,6 @@ pub fn run_broker(root: &Path) -> i32 {
         if !alive {
             break;
         }
-        let _ = std::fs::write(&heartbeat, "alive");
         if let Ok(entries) = std::fs::read_dir(&requests_dir) {
             for entry in entries.flatten() {
                 let dir = entry.path();
@@ -285,8 +299,18 @@ pub fn run_broker(root: &Path) -> i32 {
                 {
                     continue;
                 }
+                // Atomic lock: only one broker instance may execute a request.
+                let lock = dir.join("processing.lock");
+                if std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&lock)
+                    .is_err()
+                {
+                    continue;
+                }
                 helper::run(&dir);
-                if !dir.join("response.json").exists() {
+                if !dir.join("response.json").exists() && !dir.join("cancel.flag").exists() {
                     let _ = std::fs::write(
                         dir.join("response.json"),
                         br#"{"id":"unknown","results":[]}"#,
@@ -296,6 +320,8 @@ pub fn run_broker(root: &Path) -> i32 {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
+    running.store(false, std::sync::atomic::Ordering::SeqCst);
+    let _ = heartbeat_thread.join();
     let _ = std::fs::remove_dir_all(root);
     0
 }
@@ -471,6 +497,68 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&output).unwrap(), "hello broker");
 
         // Stopping the keepalive makes the broker shut down by itself.
+        std::fs::remove_file(root.join("keepalive")).unwrap();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn broker_heartbeat_stays_fresh_during_long_request() {
+        let root = std::env::temp_dir().join(format!(
+            "zapret-ui-broker-hb-test-{}",
+            rand::random::<u32>()
+        ));
+        let requests = root.join("requests");
+        std::fs::create_dir_all(&requests).unwrap();
+        std::fs::write(root.join("keepalive"), "alive").unwrap();
+
+        // Fake slow pack script so the request takes several seconds.
+        let pack = root.join("pack");
+        std::fs::create_dir_all(pack.join("utils")).unwrap();
+        std::fs::write(
+            pack.join("utils").join("test zapret.ps1"),
+            "Start-Sleep -Seconds 5\n",
+        )
+        .unwrap();
+        let request_dir = requests.join("long1");
+        std::fs::create_dir_all(&request_dir).unwrap();
+        let request = HelperRequest {
+            id: "long1".into(),
+            ops: vec![OpCall::new(HelperOp::RunPsTests {
+                root: pack.to_string_lossy().to_string(),
+                timeout_secs: 25,
+            })],
+            progress_path: None,
+            cancel_path: None,
+            log_path: root.join("helper.log").to_string_lossy().to_string(),
+        };
+        std::fs::write(
+            request_dir.join("request.json"),
+            serde_json::to_vec(&request).unwrap(),
+        )
+        .unwrap();
+
+        let root_for_thread = root.clone();
+        let handle = std::thread::spawn(move || run_broker(&root_for_thread));
+
+        // While the request is still running, the heartbeat must stay fresh.
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(
+            !request_dir.join("response.json").exists(),
+            "test request finished too early to test a long run"
+        );
+        let age = file_age(&root.join("heartbeat")).expect("heartbeat is missing");
+        assert!(
+            age < Duration::from_secs(2),
+            "heartbeat went stale during a long request: {age:?}"
+        );
+
+        let response_path = request_dir.join("response.json");
+        let deadline = Instant::now() + Duration::from_secs(25);
+        while !response_path.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(response_path.exists(), "long request did not finish");
+
         std::fs::remove_file(root.join("keepalive")).unwrap();
         handle.join().unwrap();
     }
