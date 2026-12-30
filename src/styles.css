@@ -1,0 +1,69 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  @apply bg-surface font-sans text-slate-900 antialiased dark:bg-surface-dark dark:text-slate-100;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-slate-300 dark:bg-slate-700;
+}
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-400 dark:bg-slate-600;
+}
+
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.card {
+  @apply rounded-2xl border border-edge bg-card p-4 dark:border-edge-dark dark:bg-card-dark;
+}
+
+.btn {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+}
+.btn-primary {
+  @apply btn bg-accent text-white hover:bg-accent-soft;
+}
+.btn-ghost {
+  @apply btn border border-edge bg-transparent hover:bg-black/5 dark:border-edge-dark dark:hover:bg-white/5;
+}
+.btn-danger {
+  @apply btn bg-bad/10 text-bad hover:bg-bad/20;
+}
+
+.input {
+  @apply w-full rounded-xl border border-edge bg-white px-3 py-2 text-sm outline-none focus:border-accent dark:border-edge-dark dark:bg-surface-dark;
+}
+
+.select {
+  @apply input appearance-none pr-8;
+}
+
+.label {
+  @apply mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400;
+}
+
+.section-title {
+  @apply mb-2 mt-5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400;
+}
