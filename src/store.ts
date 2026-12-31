@@ -57,6 +57,7 @@ interface Store {
   refreshStrategies: () => Promise<void>;
   refreshAvailability: () => Promise<void>;
   recheckAvailability: () => Promise<void>;
+  refreshVoiceMedia: () => Promise<void>;
   patchConfig: (patch: Partial<AppConfig>, silent?: boolean) => Promise<void>;
   connect: (strategy?: string) => Promise<void>;
   disconnect: () => Promise<void>;
@@ -79,6 +80,7 @@ interface Store {
 let toastId = 0;
 let pendingUpdate: Update | null = null;
 let availabilityInFlight = false;
+let voiceMediaInFlight = false;
 
 export const useStore = create<Store>((set, get) => ({
   initialized: false,
@@ -243,6 +245,23 @@ export const useStore = create<Store>((set, get) => ({
     } finally {
       availabilityInFlight = false;
       set({ availabilityChecking: false });
+    }
+  },
+
+  refreshVoiceMedia: async () => {
+    if (voiceMediaInFlight || availabilityInFlight) return;
+    voiceMediaInFlight = true;
+    try {
+      const media = await api.getVoiceMedia();
+      set((state) =>
+        state.availability
+          ? { availability: { ...state.availability, discordVoice: media } }
+          : {}
+      );
+    } catch {
+      // Polling is best-effort; the next tick retries.
+    } finally {
+      voiceMediaInFlight = false;
     }
   },
 

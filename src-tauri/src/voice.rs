@@ -231,13 +231,6 @@ pub async fn check_discord_voice() -> VoiceCheck {
     let results =
         futures_util::future::join_all(endpoints.iter().copied().map(probe_endpoint)).await;
     let replies = results.into_iter().filter(|ok| *ok).count();
-    log::info!(
-        target: "zapret_ui",
-        "[probe] discord_voice={} endpoints={} replies={}",
-        replies > 0,
-        endpoints.len(),
-        replies
-    );
     VoiceCheck {
         available: Some(replies > 0),
         endpoints: endpoints.len(),

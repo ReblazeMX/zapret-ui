@@ -21,6 +21,7 @@ mod tester;
 mod tray;
 mod updater;
 mod voice;
+mod voice_media;
 mod watchdog;
 
 use std::sync::Arc;
@@ -137,6 +138,7 @@ fn main() {
             ipc::set_config,
             ipc::get_status,
             ipc::get_availability,
+            ipc::get_voice_media,
             ipc::start_traffic_monitor,
             ipc::stop_traffic_monitor,
             ipc::get_traffic_stats,

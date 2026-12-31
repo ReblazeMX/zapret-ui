@@ -11,12 +11,24 @@ export interface ServiceStatus {
   windivert14State: string | null;
 }
 
+export interface VoiceMedia {
+  /** true = audio packets moving, false = voice connected but media failed, null = not tested. */
+  status: boolean | null;
+  reason: string;
+  audioPacketsSent: number;
+  audioPacketsFailed: number;
+  bytesSent: number;
+  bytesReceived: number;
+  rttMs: number | null;
+  sampleAgeMs: number | null;
+}
+
 export interface Availability {
   youtube: boolean;
   /** Discord website over HTTPS. */
   discord: boolean;
-  /** Discord voice UDP handshake; null = not enough fresh data. */
-  discordVoice: boolean | null;
+  /** Actual Discord voice media flow from RTC logs. */
+  discordVoice: VoiceMedia;
 }
 
 export interface GameFilter {

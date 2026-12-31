@@ -16,6 +16,7 @@ import type {
   TrafficSnapshot,
   UpdateOutcome,
   Availability,
+  VoiceMedia,
 } from "./types";
 
 export function normalizeError(e: unknown): AppErrorPayload {
@@ -42,6 +43,7 @@ export const api = {
   getStatus: () => call<FullStatus>("get_status"),
   getAvailability: (force = false) =>
     call<Availability>("get_availability", { force }),
+  getVoiceMedia: () => call<VoiceMedia>("get_voice_media"),
   startTrafficMonitor: () => call<void>("start_traffic_monitor"),
   stopTrafficMonitor: () => call<void>("stop_traffic_monitor"),
   getTrafficStats: () => call<TrafficSnapshot | null>("get_traffic_stats"),

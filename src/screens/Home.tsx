@@ -14,6 +14,36 @@ function formatDuration(seconds: number): string {
   return `${pad(h)}:${pad(m)}:${pad(sec)}`;
 }
 
+function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "0 Б";
+  const units = ["Б", "КБ", "МБ", "ГБ"];
+  let value = n;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+}
+
+function voiceHintKey(reason: string): TKey {
+  switch (reason) {
+    case "media_ok":
+      return "home.voiceMediaOk";
+    case "no_call":
+      return "home.voiceNoCall";
+    case "connecting":
+      return "home.voiceConnecting";
+    case "waiting_for_media":
+    case "waiting_for_audio":
+      return "home.voiceWaiting";
+    case "no_logs":
+      return "home.voiceNoLogs";
+    default:
+      return "home.voiceFailed";
+  }
+}
+
 export default function Home() {
   const t = useStore((s) => s.t);
   const status = useStore((s) => s.status);
@@ -27,6 +57,7 @@ export default function Home() {
   const availability = useStore((s) => s.availability);
   const refreshAvailability = useStore((s) => s.refreshAvailability);
   const recheckAvailability = useStore((s) => s.recheckAvailability);
+  const refreshVoiceMedia = useStore((s) => s.refreshVoiceMedia);
 
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
@@ -46,6 +77,17 @@ export default function Home() {
       void refreshAvailability();
     }
   }, [running, connecting, availability, refreshAvailability]);
+  // Voice media can only be verified while the user is actually in a call.
+  // Poll the lightweight voice-only command so the badge turns green/red as
+  // Discord's RTC counters update, without re-running YouTube HTTPS probes.
+  const hasAvailability = availability !== null;
+  useEffect(() => {
+    if (!running || connecting || !hasAvailability) return;
+    const timer = window.setInterval(() => {
+      void refreshVoiceMedia();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [running, connecting, hasAvailability, refreshVoiceMedia]);
 
   const powerState: PowerState = connecting
     ? "connecting"
@@ -87,10 +129,26 @@ export default function Home() {
   const discord = checkingAvailability
     ? null
     : availability?.discord ?? targetOk(["DiscordMain", "DiscordGateway"]);
-  // Voice has no HTTPS fallback: undefined/null means "not checked".
-  const discordVoice = checkingAvailability
+  const voiceMedia = checkingAvailability
     ? null
     : (availability?.discordVoice ?? null);
+  // Voice has no HTTPS fallback: null means "not checked".
+  const discordVoice = checkingAvailability
+    ? null
+    : (voiceMedia?.status ?? null);
+  let voiceHint = voiceMedia
+    ? t(voiceHintKey(voiceMedia.reason))
+    : t("home.discordVoiceUnknown");
+  if (
+    voiceMedia &&
+    voiceMedia.sampleAgeMs !== null &&
+    voiceMedia.sampleAgeMs <= 40000
+  ) {
+    voiceHint += `\n${t("home.voiceMediaStats", {
+      sent: voiceMedia.audioPacketsSent,
+      recv: formatBytes(voiceMedia.bytesReceived),
+    })}`;
+  }
 
   const availabilityBadge = (label: string, ok: boolean | null, hint?: string) => (
     <span
@@ -256,11 +314,7 @@ export default function Home() {
           {availabilityBadge(
             t("home.discordVoice"),
             discordVoice,
-            discordVoice === null
-              ? t("home.discordVoiceUnknown")
-              : discordVoice
-                ? t("home.discordVoiceOk")
-                : t("home.discordVoiceBad")
+            voiceHint
           )}
           {current?.test && <TestBadge test={current.test} />}
         </div>

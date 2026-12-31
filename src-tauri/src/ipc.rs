@@ -138,10 +138,9 @@ pub struct Availability {
     pub youtube: bool,
     /// Discord website/HTTPS only.
     pub discord: bool,
-    /// Native Discord voice UDP handshake. `None` means there were no fresh
-    /// voice server endpoints in the Discord client logs, so voice could not
-    /// be checked; it must not be shown as either working or broken.
-    pub discord_voice: Option<bool>,
+    /// Actual Discord voice media flow from the client's RTC stats. `status`
+    /// is `None` when there is no active call to test, rather than false.
+    pub discord_voice: crate::voice_media::VoiceMedia,
 }
 
 static AVAILABILITY_CACHE: std::sync::OnceLock<
@@ -161,12 +160,25 @@ async fn compute_availability() -> Availability {
     let (discord, youtube, voice) = tokio::join!(
         crate::doh::probe_host("discord.com", 6),
         crate::doh::probe_host("www.youtube.com", 10),
-        crate::voice::check_discord_voice(),
+        crate::voice_media::check_voice_media(),
     );
+    // The UDP IP Discovery preflight is useful when no call is active: it
+    // verifies that the current strategy still reaches a real voice server.
+    // It is logged only and never promoted to green for the voice-media badge.
+    if voice.status.is_none() {
+        let preflight = crate::voice::check_discord_voice().await;
+        log::info!(
+            target: "zapret_ui",
+            "[probe] discord_voice_handshake={:?} endpoints={} replies={}",
+            preflight.available,
+            preflight.endpoints,
+            preflight.replies
+        );
+    }
     let value = Availability {
         youtube,
         discord,
-        discord_voice: voice.available,
+        discord_voice: voice,
     };
     *guard = Some((std::time::Instant::now(), value.clone()));
     value
@@ -179,8 +191,11 @@ pub async fn probe_availability(app: &AppHandle) {
         app,
         "probe",
         format!(
-            "discord_web={} discord_voice={:?} youtube={}",
-            availability.discord, availability.discord_voice, availability.youtube
+            "discord_web={} discord_voice={:?} reason={} youtube={}",
+            availability.discord,
+            availability.discord_voice.status,
+            availability.discord_voice.reason,
+            availability.youtube
         ),
     );
     let _ = app.emit("availability", availability);
@@ -197,12 +212,20 @@ pub async fn get_availability(app: AppHandle, force: Option<bool>) -> AppResult<
         &app,
         "probe",
         format!(
-            "discord_web={} discord_voice={:?} youtube={}",
-            availability.discord, availability.discord_voice, availability.youtube
+            "discord_web={} discord_voice={:?} reason={} youtube={}",
+            availability.discord,
+            availability.discord_voice.status,
+            availability.discord_voice.reason,
+            availability.youtube
         ),
     );
     let _ = app.emit("availability", availability.clone());
     Ok(availability)
+}
+
+#[tauri::command]
+pub async fn get_voice_media() -> AppResult<crate::voice_media::VoiceMedia> {
+    Ok(crate::voice_media::check_voice_media().await)
 }
 
 #[tauri::command]
