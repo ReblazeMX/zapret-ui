@@ -11,10 +11,13 @@
 //! fresh samples where:
 //!   * outgoing audio packets increased;
 //!   * outgoing transport bytes increased;
-//!   * incoming transport bytes increased.
+//! Incoming transport is deliberately not required: when the user is alone
+//! in a voice channel (or nobody else is speaking) Discord receives zero
+//! packets while outgoing speech still reaches other participants.
 //!
-//! No active call means "not checked" (grey), not a misleading green or red.
-//! The check needs no login, no UAC and no extra network traffic.
+//! The last real call result is kept while Discord's logs exist, so it is
+//! visible immediately even when no call is active right now. The check needs
+//! no login, no UAC and no extra network traffic.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -378,9 +381,7 @@ fn evaluate(now_ms: i64, inputs: &MediaInputs) -> VoiceMedia {
 
     let outbound_ok =
         latest_transport.bytes_sent > previous_transport.bytes_sent && latest_transport.packets_sent > previous_transport.packets_sent;
-    let inbound_ok = latest_transport.bytes_received > previous_transport.bytes_received
-        && latest_transport.packets_received > previous_transport.packets_received;
-    if outbound_ok && inbound_ok {
+    if outbound_ok {
         result.status = Some(true);
         result.reason = "media_ok".into();
     } else {
@@ -396,8 +397,8 @@ fn evaluate(now_ms: i64, inputs: &MediaInputs) -> VoiceMedia {
 /// and drops after 2 seconds therefore produces just one sample. Waiting for
 /// a second sample would leave the badge grey and hide exactly the failure
 /// the user is trying to diagnose. A completed short session is judged from
-/// its available sample(s): outgoing audio with zero incoming transport is a
-/// failed call.
+/// its available sample(s): outgoing audio is what proves the user's voice is
+/// being transmitted, even when the incoming direction is silent.
 fn apply_last_attempt(now_ms: i64, inputs: &MediaInputs, result: &mut VoiceMedia) -> bool {
     let Some(latest_transport) = inputs.transport.last() else {
         return false;
@@ -443,10 +444,7 @@ fn apply_last_attempt(now_ms: i64, inputs: &MediaInputs, result: &mut VoiceMedia
         if latest_t.ts_ms - previous_t.ts_ms > SAMPLE_PAIR_GAP_MS
             || latest_a.ts_ms - previous_a.ts_ms > SAMPLE_PAIR_GAP_MS
         {
-            if latest_a.packets_sent > 0
-                && latest_t.bytes_received > 0
-                && latest_t.packets_received > 0
-            {
+            if latest_a.packets_sent > 0 && latest_t.bytes_sent > 0 {
                 (Some(true), "last_call_ok")
             } else if latest_a.packets_sent > 0 {
                 (Some(false), "last_call_failed")
@@ -456,9 +454,7 @@ fn apply_last_attempt(now_ms: i64, inputs: &MediaInputs, result: &mut VoiceMedia
         } else if latest_a.packets_sent > previous_a.packets_sent {
             let outbound_ok = latest_t.bytes_sent > previous_t.bytes_sent
                 && latest_t.packets_sent > previous_t.packets_sent;
-            let inbound_ok = latest_t.bytes_received > previous_t.bytes_received
-                && latest_t.packets_received > previous_t.packets_received;
-            if outbound_ok && inbound_ok {
+            if outbound_ok {
                 (Some(true), "last_call_ok")
             } else {
                 (Some(false), "last_call_failed")
@@ -469,7 +465,7 @@ fn apply_last_attempt(now_ms: i64, inputs: &MediaInputs, result: &mut VoiceMedia
             (None, "last_call_no_audio")
         }
     } else if latest_audio.packets_sent > 0 {
-        if latest_transport.bytes_received > 0 && latest_transport.packets_received > 0 {
+        if latest_transport.bytes_sent > 0 {
             (Some(true), "last_call_ok")
         } else {
             (Some(false), "last_call_failed")
@@ -553,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn media_requires_moving_audio_and_two_way_transport() {
+    fn media_requires_moving_outgoing_audio() {
         let now = 1_000_000;
         let ready = inputs(
             vec![audio(970_000, 100, 0), audio(990_000, 180, 0)],
@@ -585,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn outgoing_audio_without_incoming_transport_is_red() {
+    fn outgoing_audio_without_incoming_transport_is_green() {
         let now = 1_000_000;
         let one_way = inputs(
             vec![audio(970_000, 100, 0), audio(990_000, 180, 0)],
@@ -595,8 +591,8 @@ mod tests {
             ],
         );
         let result = evaluate(now, &one_way);
-        assert_eq!(result.status, Some(false));
-        assert_eq!(result.reason, "media_stalled");
+        assert_eq!(result.status, Some(true));
+        assert_eq!(result.reason, "media_ok");
     }
 
     #[test]
@@ -628,15 +624,15 @@ mod tests {
     }
 
     #[test]
-    fn short_call_with_one_sided_audio_is_red_after_disconnect() {
+    fn short_call_with_outgoing_audio_is_green_after_disconnect() {
         let now = 1_000_000;
         let short = inputs(
             vec![audio(900_000, 23, 0)],
             vec![transport(900_000, 23, 0, 1069, 0)],
         );
         let result = evaluate(now, &short);
-        assert_eq!(result.status, Some(false));
-        assert_eq!(result.reason, "last_call_failed");
+        assert_eq!(result.status, Some(true));
+        assert_eq!(result.reason, "last_call_ok");
     }
 
     #[test]
@@ -652,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn last_failed_attempt_eventually_expires() {
+    fn last_attempt_eventually_expires() {
         let now = 2_000_000_000;
         let old = inputs(
             vec![audio(900_000, 23, 0)],

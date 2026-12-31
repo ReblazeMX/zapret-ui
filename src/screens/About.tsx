@@ -23,7 +23,7 @@ const links = [
 
 export default function About() {
   const t = useStore((s) => s.t);
-  const [version, setVersion] = useState("0.3.5");
+  const [version, setVersion] = useState("0.3.6");
 
   useEffect(() => {
     void api.getAppVersion().then(setVersion).catch(() => undefined);
