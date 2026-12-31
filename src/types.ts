@@ -11,6 +11,14 @@ export interface ServiceStatus {
   windivert14State: string | null;
 }
 
+export interface Availability {
+  youtube: boolean;
+  /** Discord website over HTTPS. */
+  discord: boolean;
+  /** Discord voice UDP handshake; null = not enough fresh data. */
+  discordVoice: boolean | null;
+}
+
 export interface GameFilter {
   mode: "disabled" | "all" | "tcp" | "udp";
   tcpRange: string;

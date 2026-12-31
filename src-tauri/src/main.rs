@@ -20,6 +20,7 @@ mod strategies;
 mod tester;
 mod tray;
 mod updater;
+mod voice;
 mod watchdog;
 
 use std::sync::Arc;

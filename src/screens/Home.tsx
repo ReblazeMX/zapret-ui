@@ -87,9 +87,14 @@ export default function Home() {
   const discord = checkingAvailability
     ? null
     : availability?.discord ?? targetOk(["DiscordMain", "DiscordGateway"]);
+  // Voice has no HTTPS fallback: undefined/null means "not checked".
+  const discordVoice = checkingAvailability
+    ? null
+    : (availability?.discordVoice ?? null);
 
-  const availabilityBadge = (label: string, ok: boolean | null) => (
+  const availabilityBadge = (label: string, ok: boolean | null, hint?: string) => (
     <span
+      title={hint}
       className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ${
         ok === null
           ? "bg-slate-200/60 text-slate-500 dark:bg-slate-700/40 dark:text-slate-400"
@@ -241,9 +246,22 @@ export default function Home() {
             </button>
           </div>
         </div>
-        <div className="mt-3 flex items-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           {availabilityBadge(t("home.youtube"), youtube)}
-          {availabilityBadge(t("home.discord"), discord)}
+          {availabilityBadge(
+            t("home.discord"),
+            discord,
+            t("home.discordWebHint")
+          )}
+          {availabilityBadge(
+            t("home.discordVoice"),
+            discordVoice,
+            discordVoice === null
+              ? t("home.discordVoiceUnknown")
+              : discordVoice
+                ? t("home.discordVoiceOk")
+                : t("home.discordVoiceBad")
+          )}
           {current?.test && <TestBadge test={current.test} />}
         </div>
       </div>

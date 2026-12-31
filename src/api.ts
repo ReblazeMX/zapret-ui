@@ -15,6 +15,7 @@ import type {
   StrategyView,
   TrafficSnapshot,
   UpdateOutcome,
+  Availability,
 } from "./types";
 
 export function normalizeError(e: unknown): AppErrorPayload {
@@ -40,7 +41,7 @@ export const api = {
   setConfig: (config: AppConfig) => call<AppConfig>("set_config", { config }),
   getStatus: () => call<FullStatus>("get_status"),
   getAvailability: (force = false) =>
-    call<{ youtube: boolean; discord: boolean }>("get_availability", { force }),
+    call<Availability>("get_availability", { force }),
   startTrafficMonitor: () => call<void>("start_traffic_monitor"),
   stopTrafficMonitor: () => call<void>("stop_traffic_monitor"),
   getTrafficStats: () => call<TrafficSnapshot | null>("get_traffic_stats"),

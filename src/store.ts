@@ -6,6 +6,7 @@ import { translate, type Lang, type TKey } from "./i18n";
 import type {
   AppConfig,
   AppErrorPayload,
+  Availability,
   DiagItem,
   FullStatus,
   LogEntry,
@@ -42,7 +43,7 @@ interface Store {
   diagItems: DiagItem[];
   diagRunning: boolean;
   busy: boolean;
-  availability: { youtube: boolean; discord: boolean } | null;
+  availability: Availability | null;
   availabilityChecking: boolean;
   appUpdate: { version: string; notes: string | null } | null;
   appUpdateInstalling: boolean;
@@ -162,9 +163,7 @@ export const useStore = create<Store>((set, get) => ({
     void onEvent<ProgressEvent>("auto-progress", (p) => set({ autoProgress: p }));
     void onEvent<ProgressEvent>("test-progress", (p) => set({ testProgress: p }));
     void onEvent<UpdateProgress>("update-progress", (p) => set({ updateProgress: p }));
-    void onEvent<{ youtube: boolean; discord: boolean }>("availability", (a) =>
-      set({ availability: a })
-    );
+    void onEvent<Availability>("availability", (a) => set({ availability: a }));
     void onEvent<LogEntry>("app-log", (entry) => get().pushLog(entry));
     void onEvent("watchdog-gave-up", () => {
       get().toast("bad", get().t("home.watchdogPaused"));

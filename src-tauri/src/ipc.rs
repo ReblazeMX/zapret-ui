@@ -136,7 +136,12 @@ fn progress(app: &AppHandle, step: &str, detail: &str) {
 #[serde(rename_all = "camelCase")]
 pub struct Availability {
     pub youtube: bool,
+    /// Discord website/HTTPS only.
     pub discord: bool,
+    /// Native Discord voice UDP handshake. `None` means there were no fresh
+    /// voice server endpoints in the Discord client logs, so voice could not
+    /// be checked; it must not be shown as either working or broken.
+    pub discord_voice: Option<bool>,
 }
 
 static AVAILABILITY_CACHE: std::sync::OnceLock<
@@ -153,11 +158,16 @@ async fn compute_availability() -> Availability {
             return value.clone();
         }
     }
-    let (discord, youtube) = tokio::join!(
+    let (discord, youtube, voice) = tokio::join!(
         crate::doh::probe_host("discord.com", 6),
         crate::doh::probe_host("www.youtube.com", 10),
+        crate::voice::check_discord_voice(),
     );
-    let value = Availability { youtube, discord };
+    let value = Availability {
+        youtube,
+        discord,
+        discord_voice: voice.available,
+    };
     *guard = Some((std::time::Instant::now(), value.clone()));
     value
 }
@@ -169,8 +179,8 @@ pub async fn probe_availability(app: &AppHandle) {
         app,
         "probe",
         format!(
-            "discord={} youtube={}",
-            availability.discord, availability.youtube
+            "discord_web={} discord_voice={:?} youtube={}",
+            availability.discord, availability.discord_voice, availability.youtube
         ),
     );
     let _ = app.emit("availability", availability);
@@ -187,8 +197,8 @@ pub async fn get_availability(app: AppHandle, force: Option<bool>) -> AppResult<
         &app,
         "probe",
         format!(
-            "discord={} youtube={}",
-            availability.discord, availability.youtube
+            "discord_web={} discord_voice={:?} youtube={}",
+            availability.discord, availability.discord_voice, availability.youtube
         ),
     );
     let _ = app.emit("availability", availability.clone());
