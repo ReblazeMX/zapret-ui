@@ -59,6 +59,8 @@ export interface AppConfig {
   lastStrategy: string | null;
   connectedSince: number | null;
   ignoredUpdateVersion: string | null;
+  perfBoost: boolean;
+  perfPCores: boolean;
   watchdog: WatchdogConfig;
   onboardingDone: boolean;
 }
@@ -166,7 +168,27 @@ export interface UpdateOutcome {
 export type Screen =
   | "home"
   | "strategies"
+  | "monitor"
   | "diagnostics"
   | "settings"
   | "logs"
   | "about";
+
+export interface TrafficProcess {
+  pid: number;
+  name: string;
+  up: number;
+  down: number;
+  rateUp: number;
+  rateDown: number;
+}
+
+export interface TrafficSnapshot {
+  timestampMs: number;
+  uptimeSecs: number;
+  totalUp: number;
+  totalDown: number;
+  rateUp: number;
+  rateDown: number;
+  processes: TrafficProcess[];
+}

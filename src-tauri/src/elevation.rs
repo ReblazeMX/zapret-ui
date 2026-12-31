@@ -107,6 +107,15 @@ pub enum HelperOp {
         root: String,
         timeout_secs: u64,
     },
+    OptimizeWinws {
+        priority: bool,
+        p_cores_only: bool,
+    },
+    StartTrafficMonitor {
+        dll_path: String,
+        out_path: String,
+        stop_path: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -458,6 +458,23 @@ export default function Settings() {
         </div>
       </div>
 
+      <h3 className="section-title">{t("settings.performance")}</h3>
+      <div className="card py-2">
+        <p className="mb-2 text-[10px] text-slate-400">
+          {t("settings.perfHint")}
+        </p>
+        <Toggle
+          label={t("settings.perfBoost")}
+          checked={config.perfBoost}
+          onChange={(v) => void patchConfig({ perfBoost: v }, true)}
+        />
+        <Toggle
+          label={t("settings.perfPCores")}
+          checked={config.perfPCores}
+          onChange={(v) => void patchConfig({ perfPCores: v }, true)}
+        />
+      </div>
+
       <h3 className="section-title">{t("settings.fakes")}</h3>
       <div className="card">
         {fakes === null && <p className="text-xs text-slate-400">—</p>}

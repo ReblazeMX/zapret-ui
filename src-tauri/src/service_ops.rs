@@ -15,6 +15,7 @@ pub async fn install(
     start: &str,
 ) -> AppResult<()> {
     let _ = engine_settings::ensure_user_lists(dir);
+    let performance = crate::config::AppConfig::load();
     let vars = engine_settings::engine_vars(dir)?;
     let parsed = strategies::parse_strategy(dir, strategy_file, &vars)?;
     let name = strategy_file.trim_end_matches(".bat");
@@ -50,6 +51,10 @@ pub async fn install(
             key: REG_KEY.into(),
             value: service::STRATEGY_REG_VALUE.into(),
             data: name.to_string(),
+        }),
+        OpCall::optional(HelperOp::OptimizeWinws {
+            priority: performance.perf_boost,
+            p_cores_only: performance.perf_p_cores,
         }),
     ];
 

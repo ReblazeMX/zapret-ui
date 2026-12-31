@@ -629,6 +629,49 @@ fn execute_op(op: &HelperOp, work_dir: &Path, idx: usize, progress_path: Option<
                 },
             }
         }
+        HelperOp::OptimizeWinws {
+            priority,
+            p_cores_only,
+        } => {
+            let command = format!(
+                "optimize_winws priority={priority} p_cores_only={p_cores_only}"
+            );
+            match crate::perf::optimize_winws(*priority, *p_cores_only) {
+                Ok(detail) => OpResult {
+                    ok: true,
+                    command,
+                    value: json!({ "detail": detail }),
+                    error: None,
+                },
+                Err(e) => OpResult {
+                    ok: false,
+                    command,
+                    value: json!({}),
+                    error: Some(e),
+                },
+            }
+        }
+        HelperOp::StartTrafficMonitor {
+            dll_path,
+            out_path,
+            stop_path,
+        } => {
+            let command = "start_traffic_monitor".to_string();
+            match crate::monitor::start(dll_path, out_path, stop_path) {
+                Ok(()) => OpResult {
+                    ok: true,
+                    command,
+                    value: json!({}),
+                    error: None,
+                },
+                Err(e) => OpResult {
+                    ok: false,
+                    command,
+                    value: json!({}),
+                    error: Some(e),
+                },
+            }
+        }
     }
 }
 

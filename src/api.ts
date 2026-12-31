@@ -13,6 +13,7 @@ import type {
   PackVersionInfo,
   StrategyTestResult,
   StrategyView,
+  TrafficSnapshot,
   UpdateOutcome,
 } from "./types";
 
@@ -40,6 +41,9 @@ export const api = {
   getStatus: () => call<FullStatus>("get_status"),
   getAvailability: (force = false) =>
     call<{ youtube: boolean; discord: boolean }>("get_availability", { force }),
+  startTrafficMonitor: () => call<void>("start_traffic_monitor"),
+  stopTrafficMonitor: () => call<void>("stop_traffic_monitor"),
+  getTrafficStats: () => call<TrafficSnapshot | null>("get_traffic_stats"),
   validateFolder: (path: string) =>
     call<{ valid: boolean; warnings: { code: string; detail: string }[] }>(
       "validate_zapret_folder",

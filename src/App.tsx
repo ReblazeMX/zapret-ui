@@ -7,6 +7,7 @@ import Toasts from "./components/Toasts";
 import Modal from "./components/Modal";
 import Home from "./screens/Home";
 import Strategies from "./screens/Strategies";
+import Monitor from "./screens/Monitor";
 import Diagnostics from "./screens/Diagnostics";
 import Settings from "./screens/Settings";
 import Logs from "./screens/Logs";
@@ -37,6 +38,7 @@ export default function App() {
   const screens = {
     home: <Home />,
     strategies: <Strategies />,
+    monitor: <Monitor />,
     diagnostics: <Diagnostics />,
     settings: <Settings />,
     logs: <Logs />,

@@ -130,6 +130,7 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                     .map(|s| s.installed)
                     .unwrap_or(false);
                 if installed {
+                    let performance = crate::config::AppConfig::load();
                     let ops = vec![
                         crate::elevation::OpCall::optional(crate::elevation::HelperOp::Taskkill {
                             images: vec!["winws.exe".into(), "winws2.exe".into()],
@@ -137,6 +138,12 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                         crate::elevation::OpCall::new(crate::elevation::HelperOp::ScStart {
                             name: service::SERVICE_NAME.into(),
                         }),
+                        crate::elevation::OpCall::optional(
+                            crate::elevation::HelperOp::OptimizeWinws {
+                                priority: performance.perf_boost,
+                                p_cores_only: performance.perf_p_cores,
+                            },
+                        ),
                     ];
                     crate::elevation::run_transaction(&app, ops, 90).await.is_ok()
                 } else if let Some(dir) = dir {

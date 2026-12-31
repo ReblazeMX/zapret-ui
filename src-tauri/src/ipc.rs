@@ -195,6 +195,56 @@ pub async fn get_availability(app: AppHandle, force: Option<bool>) -> AppResult<
     Ok(availability)
 }
 
+#[tauri::command]
+pub async fn start_traffic_monitor(app: AppHandle) -> AppResult<()> {
+    let state = state_of(&app);
+    let config = state.config.lock().await.clone();
+    let dir = paths::require_zapret_dir(&config.zapret_dir)?;
+    let dll = dir.join("bin").join("WinDivert.dll");
+    if !dll.is_file() {
+        return Err(AppError::Op("WinDivert.dll not found in zapret pack".into()));
+    }
+    let app_dir = paths::app_dir()?;
+    let out = app_dir.join("traffic.json");
+    let stop = app_dir.join("traffic.stop");
+    let _ = std::fs::remove_file(&stop);
+    let _ = std::fs::remove_file(&out);
+    let ops = vec![crate::elevation::OpCall::new(
+        crate::elevation::HelperOp::StartTrafficMonitor {
+            dll_path: dll.to_string_lossy().to_string(),
+            out_path: out.to_string_lossy().to_string(),
+            stop_path: stop.to_string_lossy().to_string(),
+        },
+    )];
+    crate::elevation::run_helper(&app, ops, 30, None).await?;
+    logging::info(&app, "monitor", "traffic monitor started");
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stop_traffic_monitor(app: AppHandle) -> AppResult<()> {
+    let stop = paths::app_dir()?.join("traffic.stop");
+    let _ = std::fs::write(&stop, "stop");
+    logging::info(&app, "monitor", "traffic monitor stop requested");
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_traffic_stats() -> AppResult<Option<crate::monitor::TrafficSnapshot>> {
+    let path = paths::app_dir()?.join("traffic.json");
+    let Ok(text) = tokio::fs::read_to_string(&path).await else {
+        return Ok(None);
+    };
+    let Ok(snapshot) = serde_json::from_str::<crate::monitor::TrafficSnapshot>(&text) else {
+        return Ok(None);
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    if now - snapshot.timestamp_ms > 5000 {
+        return Ok(None);
+    }
+    Ok(Some(snapshot))
+}
+
 pub async fn do_connect(app: &AppHandle, strategy: Option<String>) -> AppResult<FullStatus> {
     let state = state_of(app);
     let _guard = try_busy(&state.busy)?;
@@ -311,6 +361,22 @@ pub async fn set_config(app: AppHandle, config: AppConfig) -> AppResult<AppConfi
         };
         if let Err(e) = result {
             logging::warn(&app, "config", format!("autostart change failed: {e}"));
+        }
+    }
+    if config.perf_boost != old.perf_boost || config.perf_p_cores != old.perf_p_cores {
+        let running = service::query_status()
+            .map(|s| s.state == "RUNNING" && s.winws_running)
+            .unwrap_or(false);
+        if running {
+            let ops = vec![crate::elevation::OpCall::optional(
+                crate::elevation::HelperOp::OptimizeWinws {
+                    priority: config.perf_boost,
+                    p_cores_only: config.perf_p_cores,
+                },
+            )];
+            if let Err(e) = crate::elevation::run_helper(&app, ops, 60, None).await {
+                logging::warn(&app, "perf", format!("applying performance settings failed: {e}"));
+            }
         }
     }
     *state.config.lock().await = config.clone();

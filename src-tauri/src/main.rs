@@ -10,7 +10,9 @@ mod error;
 mod helper;
 mod ipc;
 mod logging;
+mod monitor;
 mod paths;
+mod perf;
 mod service;
 mod service_ops;
 mod state;
@@ -134,6 +136,9 @@ fn main() {
             ipc::set_config,
             ipc::get_status,
             ipc::get_availability,
+            ipc::start_traffic_monitor,
+            ipc::stop_traffic_monitor,
+            ipc::get_traffic_stats,
             ipc::validate_zapret_folder,
             ipc::set_zapret_dir,
             ipc::download_pack,

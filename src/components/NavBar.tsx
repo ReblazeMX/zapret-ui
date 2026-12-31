@@ -1,4 +1,4 @@
-import { Power, List, Stethoscope, Settings, ScrollText } from "lucide-react";
+import { Power, List, Activity, Stethoscope, Settings, ScrollText } from "lucide-react";
 import { useStore } from "../store";
 import type { Screen } from "../types";
 import type { TKey } from "../i18n";
@@ -6,6 +6,7 @@ import type { TKey } from "../i18n";
 const items: { screen: Screen; icon: typeof Power; label: TKey }[] = [
   { screen: "home", icon: Power, label: "nav.home" },
   { screen: "strategies", icon: List, label: "nav.strategies" },
+  { screen: "monitor", icon: Activity, label: "nav.monitor" },
   { screen: "diagnostics", icon: Stethoscope, label: "nav.diagnostics" },
   { screen: "settings", icon: Settings, label: "nav.settings" },
   { screen: "logs", icon: ScrollText, label: "nav.logs" },

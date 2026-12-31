@@ -39,6 +39,8 @@ pub struct AppConfig {
     pub last_strategy: Option<String>,
     pub connected_since: Option<i64>,
     pub ignored_update_version: Option<String>,
+    pub perf_boost: bool,
+    pub perf_p_cores: bool,
     pub watchdog: WatchdogConfig,
     pub onboarding_done: bool,
 }
@@ -63,6 +65,8 @@ impl Default for AppConfig {
             last_strategy: None,
             connected_since: None,
             ignored_update_version: None,
+            perf_boost: true,
+            perf_p_cores: false,
             watchdog: WatchdogConfig::default(),
             onboarding_done: false,
         }
