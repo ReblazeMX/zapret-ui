@@ -25,6 +25,7 @@ export default function App() {
   const updateProgress = useStore((s) => s.updateProgress);
   const installAppUpdate = useStore((s) => s.installAppUpdate);
   const dismissAppUpdate = useStore((s) => s.dismissAppUpdate);
+  const ignoreAppUpdate = useStore((s) => s.ignoreAppUpdate);
 
   useEffect(() => {
     void init();
@@ -75,9 +76,14 @@ export default function App() {
               {t("update.available", { version: appUpdate.version })}
             </p>
             {appUpdate.notes && (
-              <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap rounded-lg bg-black/5 p-2 text-[11px] dark:bg-white/5">
-                {appUpdate.notes}
-              </pre>
+              <div className="mt-3">
+                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  {t("update.whatsNew")}
+                </div>
+                <pre className="max-h-36 overflow-auto whitespace-pre-wrap rounded-lg bg-black/5 p-2 font-sans text-[11px] leading-relaxed dark:bg-white/5">
+                  {appUpdate.notes}
+                </pre>
+              </div>
             )}
             {appUpdateInstalling && (
               <div className="mt-3">
@@ -99,6 +105,13 @@ export default function App() {
               <p className="mt-2 break-words text-bad">{appUpdateError}</p>
             )}
             <div className="mt-4 flex justify-end gap-2">
+              <button
+                className="btn-ghost px-2"
+                disabled={appUpdateInstalling}
+                onClick={() => void ignoreAppUpdate()}
+              >
+                {t("update.skip")}
+              </button>
               <button
                 className="btn-ghost"
                 disabled={appUpdateInstalling}

@@ -38,6 +38,7 @@ pub struct AppConfig {
     pub favorites: Vec<String>,
     pub last_strategy: Option<String>,
     pub connected_since: Option<i64>,
+    pub ignored_update_version: Option<String>,
     pub watchdog: WatchdogConfig,
     pub onboarding_done: bool,
 }
@@ -61,6 +62,7 @@ impl Default for AppConfig {
             favorites: Vec::new(),
             last_strategy: None,
             connected_since: None,
+            ignored_update_version: None,
             watchdog: WatchdogConfig::default(),
             onboarding_done: false,
         }

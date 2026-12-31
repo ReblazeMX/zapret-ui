@@ -68,6 +68,7 @@ interface Store {
   checkAppUpdate: (silent?: boolean) => Promise<"available" | "latest" | "error">;
   installAppUpdate: () => Promise<void>;
   dismissAppUpdate: () => void;
+  ignoreAppUpdate: () => Promise<void>;
 }
 
 let toastId = 0;
@@ -350,6 +351,12 @@ export const useStore = create<Store>((set, get) => ({
     try {
       const update = await checkForUpdate();
       if (!update) return "latest";
+      // Auto checks respect "don't remind me about this version"; a manual
+      // check in Settings always shows the available update.
+      if (silent && get().config?.ignoredUpdateVersion === update.version) {
+        void update.close();
+        return "latest";
+      }
       if (pendingUpdate) void pendingUpdate.close();
       pendingUpdate = update;
       set({
@@ -411,6 +418,17 @@ export const useStore = create<Store>((set, get) => ({
 
   dismissAppUpdate: () => {
     if (get().appUpdateInstalling) return;
+    if (pendingUpdate) {
+      void pendingUpdate.close();
+      pendingUpdate = null;
+    }
+    set({ appUpdate: null, appUpdateError: null });
+  },
+
+  ignoreAppUpdate: async () => {
+    const update = get().appUpdate;
+    if (!update || get().appUpdateInstalling) return;
+    await get().patchConfig({ ignoredUpdateVersion: update.version }, true);
     if (pendingUpdate) {
       void pendingUpdate.close();
       pendingUpdate = null;

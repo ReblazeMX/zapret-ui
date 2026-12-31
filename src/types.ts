@@ -58,6 +58,7 @@ export interface AppConfig {
   favorites: string[];
   lastStrategy: string | null;
   connectedSince: number | null;
+  ignoredUpdateVersion: string | null;
   watchdog: WatchdogConfig;
   onboardingDone: boolean;
 }

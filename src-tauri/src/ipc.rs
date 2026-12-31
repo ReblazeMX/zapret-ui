@@ -6,11 +6,11 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_autostart::ManagerExt;
 use windows::core::PCWSTR;
-use windows::Win32::System::Registry::{
-    RegGetValueW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, RRF_RT_REG_SZ,
-};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowTextW, IsWindowVisible, SW_SHOWNORMAL,
+};
 
 use crate::config::AppConfig;
 use crate::diagnostics::{self, DiagItem};
@@ -649,60 +649,42 @@ fn shell_open(target: &str) -> AppResult<()> {
     Ok(())
 }
 
-fn reg_sz_value(root: HKEY, subkey: &str, value: Option<&str>) -> Option<String> {
-    let subkey_w: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
-    let value_w: Vec<u16> = value
-        .map(|v| v.encode_utf16().chain(std::iter::once(0)).collect())
-        .unwrap_or_default();
-    let value_ptr = if value.is_some() {
-        PCWSTR(value_w.as_ptr())
-    } else {
-        PCWSTR::null()
-    };
-    let mut buf = [0u16; 2048];
-    let mut len = (buf.len() * 2) as u32;
-    let status = unsafe {
-        RegGetValueW(
-            root,
-            PCWSTR(subkey_w.as_ptr()),
-            value_ptr,
-            RRF_RT_REG_SZ,
-            None,
-            Some(buf.as_mut_ptr() as *mut _),
-            Some(&mut len),
-        )
-    };
-    if status.is_ok() {
-        let chars = (len as usize / 2).saturating_sub(1);
-        Some(String::from_utf16_lossy(&buf[..chars.min(buf.len())]))
-    } else {
-        None
-    }
+struct WindowTitleSearch {
+    needle: String,
+    found: bool,
 }
 
-/// Executable name of the default `.txt` handler, e.g. "Code.exe" or "NOTEPAD.EXE".
-fn default_text_handler_exe() -> Option<String> {
-    let prog_id = reg_sz_value(
-        HKEY_CURRENT_USER,
-        "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.txt\\UserChoice",
-        Some("ProgId"),
-    )
-    .or_else(|| reg_sz_value(HKEY_CLASSES_ROOT, ".txt", None))?;
-    let command = reg_sz_value(
-        HKEY_CLASSES_ROOT,
-        &format!("{prog_id}\\shell\\open\\command"),
-        None,
-    )?;
-    let command = command.trim();
-    let exe = if let Some(rest) = command.strip_prefix('"') {
-        rest.split('"').next()?
-    } else {
-        command.split_whitespace().next()?
+unsafe extern "system" fn window_title_search_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let search = &mut *(lparam.0 as *mut WindowTitleSearch);
+    if IsWindowVisible(hwnd).as_bool() {
+        let mut buf = [0u16; 512];
+        let len = GetWindowTextW(hwnd, &mut buf);
+        if len > 0 {
+            let title = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
+            if title.contains(&search.needle) {
+                search.found = true;
+                return BOOL(0);
+            }
+        }
+    }
+    BOOL(1)
+}
+
+/// True when a visible top-level window has `needle` in its title. Used to
+/// verify that the default editor really opened the file: a broken handler can
+/// return success from ShellExecute yet exit immediately without a window.
+fn window_with_title_contains(needle: &str) -> bool {
+    let mut search = WindowTitleSearch {
+        needle: needle.to_lowercase(),
+        found: false,
     };
-    std::path::Path::new(exe)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(|name| name.to_string())
+    let _ = unsafe {
+        EnumWindows(
+            Some(window_title_search_proc),
+            LPARAM(&mut search as *mut WindowTitleSearch as isize),
+        )
+    };
+    search.found
 }
 
 fn open_with_notepad(path: &Path) -> AppResult<()> {
@@ -777,30 +759,26 @@ pub async fn open_list_file(app: AppHandle, name: String) -> AppResult<()> {
         return Err(AppError::Op(format!("list file not found: {name}")));
     }
     logging::info(&app, "ui", format!("opening list file {name}"));
-    let handler_exe = default_text_handler_exe();
     shell_open(&path.to_string_lossy())?;
-    if let Some(exe) = handler_exe {
-        // A broken file association can report success while the editor exits
-        // immediately (e.g. VS Code failing to start). Give the handler a
-        // moment to appear, then fall back to the built-in Notepad.
-        let mut started = service::find_process(&exe).is_some();
-        if !started {
-            for _ in 0..8 {
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                if service::find_process(&exe).is_some() {
-                    started = true;
-                    break;
-                }
+    // Verify that a window for this file really appeared; otherwise the
+    // association is broken and we open the file in the built-in Notepad.
+    let mut opened = window_with_title_contains(&name);
+    if !opened {
+        for _ in 0..15 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            if window_with_title_contains(&name) {
+                opened = true;
+                break;
             }
         }
-        if !started {
-            logging::warn(
-                &app,
-                "ui",
-                format!("default editor {exe} did not start; opening with notepad"),
-            );
-            open_with_notepad(&path)?;
-        }
+    }
+    if !opened {
+        logging::warn(
+            &app,
+            "ui",
+            format!("default editor did not open {name}; opening with notepad"),
+        );
+        open_with_notepad(&path)?;
     }
     Ok(())
 }
