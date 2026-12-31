@@ -43,6 +43,7 @@ interface Store {
   diagRunning: boolean;
   busy: boolean;
   availability: { youtube: boolean; discord: boolean } | null;
+  availabilityChecking: boolean;
   appUpdate: { version: string; notes: string | null } | null;
   appUpdateInstalling: boolean;
   appUpdateError: string | null;
@@ -54,6 +55,7 @@ interface Store {
   refreshStatus: () => Promise<void>;
   refreshStrategies: () => Promise<void>;
   refreshAvailability: () => Promise<void>;
+  recheckAvailability: () => Promise<void>;
   patchConfig: (patch: Partial<AppConfig>, silent?: boolean) => Promise<void>;
   connect: (strategy?: string) => Promise<void>;
   disconnect: () => Promise<void>;
@@ -93,6 +95,7 @@ export const useStore = create<Store>((set, get) => ({
   diagRunning: false,
   busy: false,
   availability: null,
+  availabilityChecking: false,
   appUpdate: null,
   appUpdateInstalling: false,
   appUpdateError: null,
@@ -225,6 +228,22 @@ export const useStore = create<Store>((set, get) => ({
       // best-effort; the next status change will retry
     } finally {
       availabilityInFlight = false;
+    }
+  },
+
+  recheckAvailability: async () => {
+    if (availabilityInFlight) return;
+    availabilityInFlight = true;
+    // Grey out the badges while forcing a fresh probe of the current strategy.
+    set({ availability: null, availabilityChecking: true });
+    try {
+      const availability = await api.getAvailability(true);
+      set({ availability });
+    } catch (e) {
+      get().toast("bad", normalizeError(e).message);
+    } finally {
+      availabilityInFlight = false;
+      set({ availabilityChecking: false });
     }
   },
 

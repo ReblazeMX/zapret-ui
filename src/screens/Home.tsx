@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Stethoscope, ChevronRight, AlertTriangle } from "lucide-react";
+import { Stethoscope, ChevronRight, AlertTriangle, CheckCircle2 } from "lucide-react";
 import PowerButton, { type PowerState } from "../components/PowerButton";
 import TestBadge from "../components/TestBadge";
 import { useStore, errorText } from "../store";
@@ -26,6 +26,7 @@ export default function Home() {
   const setScreen = useStore((s) => s.setScreen);
   const availability = useStore((s) => s.availability);
   const refreshAvailability = useStore((s) => s.refreshAvailability);
+  const recheckAvailability = useStore((s) => s.recheckAvailability);
 
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
@@ -219,13 +220,26 @@ export default function Home() {
               </div>
             )}
           </div>
-          <button
-            className="btn-ghost shrink-0 px-2 py-1 text-xs"
-            onClick={() => setScreen("strategies")}
-          >
-            {t("home.change")}
-            <ChevronRight size={13} />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-400 dark:hover:bg-white/10"
+              title={t("home.checkCurrent")}
+              disabled={!running || busy || checkingAvailability}
+              onClick={() => void recheckAvailability()}
+            >
+              <CheckCircle2
+                size={16}
+                className={checkingAvailability ? "animate-pulse text-warn" : ""}
+              />
+            </button>
+            <button
+              className="btn-ghost shrink-0 px-2 py-1 text-xs"
+              onClick={() => setScreen("strategies")}
+            >
+              {t("home.change")}
+              <ChevronRight size={13} />
+            </button>
+          </div>
         </div>
         <div className="mt-3 flex items-center gap-2">
           {availabilityBadge(t("home.youtube"), youtube)}

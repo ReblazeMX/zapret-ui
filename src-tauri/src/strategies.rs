@@ -27,17 +27,25 @@ pub struct ParsedStrategy {
 /// so updates of the pack or of Zapret UI cannot remove or corrupt them.
 const UI_STRATEGIES: &[(&str, &str)] = &[
     (
-        "general (Zapret UI ++).bat",
+        "Zapret UI++ (Новая стратегия).bat",
         include_str!("../templates/ui-general-plus.bat"),
     ),
     (
-        "general (Zapret UI ++ YouTube).bat",
+        "Zapret UI++ (YouTube).bat",
         include_str!("../templates/ui-youtube-plus.bat"),
     ),
     (
-        "general (Zapret UI ++ Discord).bat",
+        "Zapret UI++ (Discord).bat",
         include_str!("../templates/ui-discord-plus.bat"),
     ),
+];
+
+/// Names used by older Zapret UI versions. Removed on sync so the pack never
+/// contains both the old and the renamed copies.
+const LEGACY_UI_STRATEGIES: &[&str] = &[
+    "general (Zapret UI ++).bat",
+    "general (Zapret UI ++ YouTube).bat",
+    "general (Zapret UI ++ Discord).bat",
 ];
 
 /// Create or refresh Zapret UI's own `++` strategies in the pack folder.
@@ -45,6 +53,12 @@ const UI_STRATEGIES: &[(&str, &str)] = &[
 pub fn ensure_ui_strategies(dir: &Path) -> AppResult<()> {
     if !dir.is_dir() {
         return Ok(());
+    }
+    for legacy in LEGACY_UI_STRATEGIES {
+        let path = dir.join(legacy);
+        if path.is_file() {
+            let _ = std::fs::remove_file(path);
+        }
     }
     for (name, content) in UI_STRATEGIES {
         let path = dir.join(name);
@@ -365,7 +379,7 @@ mod tests {
         let list = list_strategies(&dir).unwrap();
         let ui: Vec<_> = list
             .iter()
-            .filter(|s| s.file.contains("Zapret UI ++"))
+            .filter(|s| s.file.starts_with("Zapret UI++"))
             .collect();
         assert_eq!(ui.len(), 3, "UI strategies: {:?}", list.iter().map(|s| &s.file).collect::<Vec<_>>());
         for strategy in &ui {
@@ -375,10 +389,13 @@ mod tests {
             assert!(!parsed.args_raw.contains('^'), "{}: leftover continuation", strategy.file);
             assert!(parsed.bin_path.contains("winws2.exe\""));
         }
-        // A deleted managed strategy is restored on the next sync.
-        std::fs::remove_file(dir.join("general (Zapret UI ++).bat")).unwrap();
+        // Old names from previous versions are removed, and a deleted managed
+        // strategy is restored on the next sync.
+        std::fs::write(dir.join("general (Zapret UI ++).bat"), "legacy").unwrap();
+        std::fs::remove_file(dir.join("Zapret UI++ (YouTube).bat")).unwrap();
         ensure_ui_strategies(&dir).unwrap();
-        assert!(dir.join("general (Zapret UI ++).bat").is_file());
+        assert!(!dir.join("general (Zapret UI ++).bat").exists());
+        assert!(dir.join("Zapret UI++ (YouTube).bat").is_file());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

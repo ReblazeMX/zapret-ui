@@ -177,7 +177,11 @@ pub async fn probe_availability(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub async fn get_availability(app: AppHandle) -> AppResult<Availability> {
+pub async fn get_availability(app: AppHandle, force: Option<bool>) -> AppResult<Availability> {
+    if force.unwrap_or(false) {
+        let cache = AVAILABILITY_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+        *cache.lock().await = None;
+    }
     let availability = compute_availability().await;
     logging::info(
         &app,
