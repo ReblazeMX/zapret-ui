@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FlaskConical, Stethoscope, ChevronRight, AlertTriangle } from "lucide-react";
+import { Stethoscope, ChevronRight, AlertTriangle } from "lucide-react";
 import PowerButton, { type PowerState } from "../components/PowerButton";
 import TestBadge from "../components/TestBadge";
 import { useStore, errorText } from "../store";
@@ -23,7 +23,6 @@ export default function Home() {
   const strategies = useStore((s) => s.strategies);
   const connect = useStore((s) => s.connect);
   const disconnect = useStore((s) => s.disconnect);
-  const testStrategy = useStore((s) => s.testStrategy);
   const setScreen = useStore((s) => s.setScreen);
   const availability = useStore((s) => s.availability);
   const refreshAvailability = useStore((s) => s.refreshAvailability);
@@ -234,17 +233,6 @@ export default function Home() {
           {current?.test && <TestBadge test={current.test} />}
         </div>
       </div>
-
-      <button
-        className="btn-ghost mt-3 w-full"
-        disabled={busy || !service?.strategy}
-        onClick={() => {
-          if (service?.strategy) void testStrategy(`${service.strategy}.bat`);
-        }}
-      >
-        <FlaskConical size={15} />
-        {t("home.testNow")}
-      </button>
 
       {!service?.installed && status?.zapretDir && (
         <p className="mt-3 text-center text-[11px] text-slate-400">

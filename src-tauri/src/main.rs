@@ -138,6 +138,7 @@ fn main() {
             ipc::auto_connect,
             ipc::test_strategy,
             ipc::run_ps_tests,
+            ipc::test_all_strategies,
             ipc::cancel_operation,
             ipc::get_engine_settings,
             ipc::set_game_filter,

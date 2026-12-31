@@ -56,6 +56,7 @@ export const api = {
   testStrategy: (file: string) =>
     call<StrategyTestResult>("test_strategy", { file }),
   runPsTests: () => call<StrategyTestResult[]>("run_ps_tests"),
+  testAllStrategies: () => call<StrategyTestResult[]>("test_all_strategies"),
   cancelOperation: () => call<void>("cancel_operation"),
   getEngineSettings: () => call<EngineSettings>("get_engine_settings"),
   setGameFilter: (gameFilter: GameFilter) =>

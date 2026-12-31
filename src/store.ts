@@ -59,6 +59,7 @@ interface Store {
   disconnect: () => Promise<void>;
   autoConnect: () => Promise<void>;
   testStrategy: (file: string) => Promise<void>;
+  testAllStrategies: () => Promise<void>;
   runDiagnostics: () => Promise<void>;
   fixDiag: (fixId: string) => Promise<void>;
   toast: (kind: Toast["kind"], text: string) => void;
@@ -331,6 +332,25 @@ export const useStore = create<Store>((set, get) => ({
         get().t(result.passed ? "toast.testPassed" : "toast.testFailed", {
           name: result.name,
         })
+      );
+    } catch (e) {
+      const err = normalizeError(e);
+      if (err.code !== "cancelled") get().toast("bad", err.message);
+    } finally {
+      set({ busy: false, testProgress: null });
+      void get().refreshStrategies();
+      void get().refreshStatus();
+    }
+  },
+
+  testAllStrategies: async () => {
+    set({ busy: true, testProgress: null });
+    try {
+      const results = await api.testAllStrategies();
+      const passed = results.filter((r) => r.passed).length;
+      get().toast(
+        passed > 0 ? "info" : "warn",
+        get().t("toast.allTested", { passed, total: results.length })
       );
     } catch (e) {
       const err = normalizeError(e);

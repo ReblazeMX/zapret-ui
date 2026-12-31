@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Star, FlaskConical, Zap, Upload, XCircle, Terminal } from "lucide-react";
+import { Star, FlaskConical, Zap, Upload, XCircle, Terminal, ShieldCheck } from "lucide-react";
 import TestBadge from "../components/TestBadge";
 import Modal from "../components/Modal";
 import { api, normalizeError } from "../api";
@@ -17,6 +17,7 @@ export default function Strategies() {
   const connect = useStore((s) => s.connect);
   const autoConnect = useStore((s) => s.autoConnect);
   const testStrategy = useStore((s) => s.testStrategy);
+  const testAllStrategies = useStore((s) => s.testAllStrategies);
   const patchConfig = useStore((s) => s.patchConfig);
   const refreshStrategies = useStore((s) => s.refreshStrategies);
   const toast = useStore((s) => s.toast);
@@ -199,6 +200,15 @@ export default function Strategies() {
         </div>
       )}
 
+      <button
+        className="btn-ghost mt-2 w-full text-xs"
+        disabled={busy}
+        onClick={() => void testAllStrategies()}
+      >
+        <ShieldCheck size={14} />
+        {t("strategies.checkAvailability")}
+      </button>
+
       <div className="mt-3 flex flex-col gap-2 pb-2">
         {filtered.length === 0 && (
           <p className="py-6 text-center text-xs text-slate-400">
@@ -256,7 +266,8 @@ export default function Strategies() {
 
       {testProgress && (
         <div className="fixed bottom-16 left-4 right-4 z-30 card py-2 text-xs text-warn">
-          {t("strategies.testing")} {testProgress.name}
+          {t("strategies.testing")} {testProgress.name} (
+          {testProgress.index + 1}/{testProgress.total})
         </div>
       )}
 

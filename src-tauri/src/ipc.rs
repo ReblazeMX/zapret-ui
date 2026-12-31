@@ -446,6 +446,40 @@ pub async fn run_ps_tests(app: AppHandle) -> AppResult<Vec<StrategyTestResult>> 
     tester::ps_tests(&app, &state, &dir).await
 }
 
+/// Test every strategy in the pack without installing a new one. If a strategy
+/// was active before, it is restored after the sweep.
+#[tauri::command]
+pub async fn test_all_strategies(app: AppHandle) -> AppResult<Vec<StrategyTestResult>> {
+    let state = state_of(&app);
+    let _guard = try_busy(&state.busy)?;
+    let dir = {
+        let config = state.config.lock().await;
+        paths::require_zapret_dir(&config.zapret_dir)?
+    };
+    let list = strategies::list_strategies(&dir)?;
+    let files: Vec<String> = list.into_iter().map(|s| s.file).collect();
+    if files.is_empty() {
+        return Err(AppError::Op("no strategies available".into()));
+    }
+    let previous = service_ops::stop_for_test(&app).await?;
+    let results = tester::run_tests(&app, &state, &dir, &files, "test-progress", 90, false).await;
+    if let Some(prev) = previous {
+        let start = if state.config.lock().await.service_auto_start {
+            "auto"
+        } else {
+            "demand"
+        };
+        let _ = service_ops::install(&app, &dir, &format!("{prev}.bat"), start).await;
+    }
+    let results = results?;
+    let _ = emit_status(&app).await;
+    let probe_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        probe_availability(&probe_app).await;
+    });
+    Ok(results)
+}
+
 #[tauri::command]
 pub async fn cancel_operation(app: AppHandle) -> AppResult<()> {
     let state = state_of(&app);
