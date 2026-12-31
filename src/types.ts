@@ -80,7 +80,12 @@ export interface AppConfig {
   connectedSince: number | null;
   ignoredUpdateVersion: string | null;
   perfBoost: boolean;
+  perfPriority: "normal" | "aboveNormal" | "high";
+  perfEcoQos: boolean;
   perfPCores: boolean;
+  perfThreads: boolean;
+  perfIo: boolean;
+  perfSkipCore0: boolean;
   watchdog: WatchdogConfig;
   onboardingDone: boolean;
 }

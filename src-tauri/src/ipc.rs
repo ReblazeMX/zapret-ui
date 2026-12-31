@@ -379,6 +379,12 @@ pub async fn set_config(app: AppHandle, config: AppConfig) -> AppResult<AppConfi
     if config.theme != "dark" && config.theme != "light" {
         config.theme = "dark".into();
     }
+    if !matches!(
+        config.perf_priority.as_str(),
+        "normal" | "aboveNormal" | "high"
+    ) {
+        config.perf_priority = "high".into();
+    }
     config.save()?;
     *state.lang.lock().unwrap() = config.lang.clone();
     state
@@ -396,15 +402,21 @@ pub async fn set_config(app: AppHandle, config: AppConfig) -> AppResult<AppConfi
             logging::warn(&app, "config", format!("autostart change failed: {e}"));
         }
     }
-    if config.perf_boost != old.perf_boost || config.perf_p_cores != old.perf_p_cores {
+    if config.perf_boost != old.perf_boost
+        || config.perf_priority != old.perf_priority
+        || config.perf_eco_qos != old.perf_eco_qos
+        || config.perf_p_cores != old.perf_p_cores
+        || config.perf_threads != old.perf_threads
+        || config.perf_io != old.perf_io
+        || config.perf_skip_core0 != old.perf_skip_core0
+    {
         let running = service::query_status()
             .map(|s| s.state == "RUNNING" && s.winws_running)
             .unwrap_or(false);
         if running {
             let ops = vec![crate::elevation::OpCall::optional(
                 crate::elevation::HelperOp::OptimizeWinws {
-                    priority: config.perf_boost,
-                    p_cores_only: config.perf_p_cores,
+                    options: crate::perf::PerfOptions::from_config(&config),
                 },
             )];
             if let Err(e) = crate::elevation::run_helper(&app, ops, 60, None).await {

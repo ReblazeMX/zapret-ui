@@ -108,8 +108,7 @@ pub enum HelperOp {
         timeout_secs: u64,
     },
     OptimizeWinws {
-        priority: bool,
-        p_cores_only: bool,
+        options: crate::perf::PerfOptions,
     },
     StartTrafficMonitor {
         dll_path: String,

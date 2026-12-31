@@ -629,14 +629,18 @@ fn execute_op(op: &HelperOp, work_dir: &Path, idx: usize, progress_path: Option<
                 },
             }
         }
-        HelperOp::OptimizeWinws {
-            priority,
-            p_cores_only,
-        } => {
+        HelperOp::OptimizeWinws { options } => {
             let command = format!(
-                "optimize_winws priority={priority} p_cores_only={p_cores_only}"
+                "optimize_winws enabled={} priority={} eco_qos_off={} p_cores_only={} threads={} io={} skip_core0={}",
+                options.enabled,
+                options.priority,
+                options.eco_qos_off,
+                options.p_cores_only,
+                options.threads,
+                options.io,
+                options.skip_core0
             );
-            match crate::perf::optimize_winws(*priority, *p_cores_only) {
+            match crate::perf::optimize_winws(options) {
                 Ok(detail) => OpResult {
                     ok: true,
                     command,

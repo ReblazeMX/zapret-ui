@@ -468,11 +468,57 @@ export default function Settings() {
           checked={config.perfBoost}
           onChange={(v) => void patchConfig({ perfBoost: v }, true)}
         />
-        <Toggle
-          label={t("settings.perfPCores")}
-          checked={config.perfPCores}
-          onChange={(v) => void patchConfig({ perfPCores: v }, true)}
-        />
+        {config.perfBoost && (
+          <>
+            <label className="label mt-2">{t("settings.perfPriority")}</label>
+            <select
+              className="select"
+              value={config.perfPriority}
+              onChange={(e) =>
+                void patchConfig(
+                  {
+                    perfPriority: e.target.value as
+                      | "normal"
+                      | "aboveNormal"
+                      | "high",
+                  },
+                  true
+                )
+              }
+            >
+              <option value="normal">{t("settings.perfPriorityNormal")}</option>
+              <option value="aboveNormal">
+                {t("settings.perfPriorityAbove")}
+              </option>
+              <option value="high">{t("settings.perfPriorityHigh")}</option>
+            </select>
+            <Toggle
+              label={t("settings.perfEcoQos")}
+              checked={config.perfEcoQos}
+              onChange={(v) => void patchConfig({ perfEcoQos: v }, true)}
+            />
+            <Toggle
+              label={t("settings.perfPCores")}
+              checked={config.perfPCores}
+              onChange={(v) => void patchConfig({ perfPCores: v }, true)}
+            />
+            <Toggle
+              label={t("settings.perfThreads")}
+              checked={config.perfThreads}
+              onChange={(v) => void patchConfig({ perfThreads: v }, true)}
+            />
+            <Toggle
+              label={t("settings.perfIo")}
+              checked={config.perfIo}
+              onChange={(v) => void patchConfig({ perfIo: v }, true)}
+            />
+            <Toggle
+              label={t("settings.perfSkipCore0")}
+              checked={config.perfSkipCore0}
+              onChange={(v) => void patchConfig({ perfSkipCore0: v }, true)}
+            />
+          </>
+        )}
       </div>
 
       <h3 className="section-title">{t("settings.fakes")}</h3>

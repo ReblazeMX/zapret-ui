@@ -140,8 +140,7 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                         }),
                         crate::elevation::OpCall::optional(
                             crate::elevation::HelperOp::OptimizeWinws {
-                                priority: performance.perf_boost,
-                                p_cores_only: performance.perf_p_cores,
+                                options: crate::perf::PerfOptions::from_config(&performance),
                             },
                         ),
                     ];

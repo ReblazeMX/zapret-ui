@@ -53,8 +53,7 @@ pub async fn install(
             data: name.to_string(),
         }),
         OpCall::optional(HelperOp::OptimizeWinws {
-            priority: performance.perf_boost,
-            p_cores_only: performance.perf_p_cores,
+            options: crate::perf::PerfOptions::from_config(&performance),
         }),
     ];
 
