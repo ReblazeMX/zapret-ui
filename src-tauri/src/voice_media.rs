@@ -37,6 +37,14 @@ const SAMPLE_PAIR_GAP_MS: i64 = 60_000;
 const CONNECT_TIMEOUT_MS: i64 = 12_000;
 /// RTC state transitions are only used when they are recent.
 const STATE_TTL_MS: i64 = 90_000;
+/// Samples further apart than this belong to different voice sessions.
+const SESSION_GAP_MS: i64 = 45_000;
+/// How long a failed/successful last attempt stays visible after the call
+/// ended. This is what makes short calls that fail after one stats sample
+/// (the common "RTC connected, then drops" case) show up as red.
+const LAST_FAILURE_TTL_MS: i64 = 60 * 60 * 1000;
+const LAST_SUCCESS_TTL_MS: i64 = 15 * 60 * 1000;
+const LAST_NEUTRAL_TTL_MS: i64 = 30 * 60 * 1000;
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -298,7 +306,9 @@ fn evaluate(now_ms: i64, inputs: &MediaInputs) -> VoiceMedia {
                 return result;
             }
             "RTC_DISCONNECTED" | "DISCONNECTED" => {
-                result.reason = "no_call".into();
+                if !apply_last_attempt(now_ms, inputs, &mut result) {
+                    result.reason = "no_call".into();
+                }
                 return result;
             }
             _ => {}
@@ -314,11 +324,11 @@ fn evaluate(now_ms: i64, inputs: &MediaInputs) -> VoiceMedia {
         return result;
     };
     if now_ms - latest_transport.ts_ms > SAMPLE_TTL_MS {
-        result.reason = if recent_state.is_some_and(|state| state.state == "RTC_CONNECTED") {
-            "waiting_for_media".into()
-        } else {
-            "no_call".into()
-        };
+        if recent_state.is_some_and(|state| state.state == "RTC_CONNECTED") {
+            result.reason = "waiting_for_media".into();
+        } else if !apply_last_attempt(now_ms, inputs, &mut result) {
+            result.reason = "no_call".into();
+        }
         return result;
     }
 
@@ -379,6 +389,107 @@ fn evaluate(now_ms: i64, inputs: &MediaInputs) -> VoiceMedia {
         result.reason = "media_stalled".into();
     }
     result
+}
+
+/// Evaluate the most recent voice session even after it has ended.
+///
+/// Discord only logs RTC stats about every 10 seconds. A call that connects
+/// and drops after 2 seconds therefore produces just one sample. Waiting for
+/// a second sample would leave the badge grey and hide exactly the failure
+/// the user is trying to diagnose. A completed short session is judged from
+/// its available sample(s): outgoing audio with zero incoming transport is a
+/// failed call.
+fn apply_last_attempt(now_ms: i64, inputs: &MediaInputs, result: &mut VoiceMedia) -> bool {
+    let Some(latest_transport) = inputs.transport.last() else {
+        return false;
+    };
+    let age = now_ms - latest_transport.ts_ms;
+    if age < 0 || age > LAST_FAILURE_TTL_MS {
+        return false;
+    }
+
+    let mut session_start = inputs.transport.len() - 1;
+    while session_start > 0
+        && inputs.transport[session_start].ts_ms - inputs.transport[session_start - 1].ts_ms
+            <= SESSION_GAP_MS
+    {
+        session_start -= 1;
+    }
+    let session = &inputs.transport[session_start..];
+    let session_first_ts = session[0].ts_ms;
+    let session_last_ts = latest_transport.ts_ms;
+    let session_audio: Vec<&AudioSample> = inputs
+        .audio
+        .iter()
+        .filter(|sample| {
+            sample.ts_ms + 1_000 >= session_first_ts && sample.ts_ms <= session_last_ts + 1_000
+        })
+        .collect();
+    let Some(latest_audio) = session_audio.last().copied() else {
+        if age > LAST_NEUTRAL_TTL_MS {
+            return false;
+        }
+        result.status = None;
+        result.reason = "last_call_no_audio".into();
+        return true;
+    };
+    result.audio_packets_sent = latest_audio.packets_sent;
+    result.audio_packets_failed = latest_audio.packets_failed;
+
+    let (status, reason) = if session.len() >= 2 && session_audio.len() >= 2 {
+        let latest_t = session.last().expect("session has at least two samples");
+        let previous_t = &session[session.len() - 2];
+        let latest_a = session_audio[session_audio.len() - 1];
+        let previous_a = session_audio[session_audio.len() - 2];
+        if latest_t.ts_ms - previous_t.ts_ms > SAMPLE_PAIR_GAP_MS
+            || latest_a.ts_ms - previous_a.ts_ms > SAMPLE_PAIR_GAP_MS
+        {
+            if latest_a.packets_sent > 0
+                && latest_t.bytes_received > 0
+                && latest_t.packets_received > 0
+            {
+                (Some(true), "last_call_ok")
+            } else if latest_a.packets_sent > 0 {
+                (Some(false), "last_call_failed")
+            } else {
+                (None, "last_call_no_audio")
+            }
+        } else if latest_a.packets_sent > previous_a.packets_sent {
+            let outbound_ok = latest_t.bytes_sent > previous_t.bytes_sent
+                && latest_t.packets_sent > previous_t.packets_sent;
+            let inbound_ok = latest_t.bytes_received > previous_t.bytes_received
+                && latest_t.packets_received > previous_t.packets_received;
+            if outbound_ok && inbound_ok {
+                (Some(true), "last_call_ok")
+            } else {
+                (Some(false), "last_call_failed")
+            }
+        } else if latest_a.packets_failed > previous_a.packets_failed {
+            (Some(false), "last_call_failed")
+        } else {
+            (None, "last_call_no_audio")
+        }
+    } else if latest_audio.packets_sent > 0 {
+        if latest_transport.bytes_received > 0 && latest_transport.packets_received > 0 {
+            (Some(true), "last_call_ok")
+        } else {
+            (Some(false), "last_call_failed")
+        }
+    } else {
+        (None, "last_call_no_audio")
+    };
+
+    let ttl = match status {
+        Some(true) => LAST_SUCCESS_TTL_MS,
+        Some(false) => LAST_FAILURE_TTL_MS,
+        None => LAST_NEUTRAL_TTL_MS,
+    };
+    if age > ttl {
+        return false;
+    }
+    result.status = status;
+    result.reason = reason.into();
+    true
 }
 
 /// Check actual Discord voice media transmission from the client's own logs.
@@ -519,6 +630,42 @@ mod tests {
                 transport(0, 100, 100, 10_000, 5_000),
                 transport(10_000, 150, 120, 14_000, 6_000),
             ],
+        );
+        let result = evaluate(now, &old);
+        assert_eq!(result.status, None);
+        assert_eq!(result.reason, "no_call");
+    }
+
+    #[test]
+    fn short_call_with_one_sided_audio_is_red_after_disconnect() {
+        let now = 1_000_000;
+        let short = inputs(
+            vec![audio(900_000, 23, 0)],
+            vec![transport(900_000, 23, 0, 1069, 0)],
+        );
+        let result = evaluate(now, &short);
+        assert_eq!(result.status, Some(false));
+        assert_eq!(result.reason, "last_call_failed");
+    }
+
+    #[test]
+    fn short_call_with_answered_transport_is_green() {
+        let now = 1_000_000;
+        let short = inputs(
+            vec![audio(900_000, 23, 0)],
+            vec![transport(900_000, 23, 12, 1069, 840)],
+        );
+        let result = evaluate(now, &short);
+        assert_eq!(result.status, Some(true));
+        assert_eq!(result.reason, "last_call_ok");
+    }
+
+    #[test]
+    fn last_failed_attempt_eventually_expires() {
+        let now = 10_000_000;
+        let old = inputs(
+            vec![audio(900_000, 23, 0)],
+            vec![transport(900_000, 23, 0, 1069, 0)],
         );
         let result = evaluate(now, &old);
         assert_eq!(result.status, None);

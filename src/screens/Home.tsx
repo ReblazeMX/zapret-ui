@@ -39,6 +39,12 @@ function voiceHintKey(reason: string): TKey {
       return "home.voiceWaiting";
     case "no_logs":
       return "home.voiceNoLogs";
+    case "last_call_ok":
+      return "home.voiceLastOk";
+    case "last_call_failed":
+      return "home.voiceLastFailed";
+    case "last_call_no_audio":
+      return "home.voiceLastNoAudio";
     default:
       return "home.voiceFailed";
   }
@@ -136,13 +142,15 @@ export default function Home() {
   const discordVoice = checkingAvailability
     ? null
     : (voiceMedia?.status ?? null);
-  let voiceHint = voiceMedia
+  const voiceReasonText = voiceMedia
     ? t(voiceHintKey(voiceMedia.reason))
     : t("home.discordVoiceUnknown");
+  let voiceHint = voiceReasonText;
   if (
     voiceMedia &&
     voiceMedia.sampleAgeMs !== null &&
-    voiceMedia.sampleAgeMs <= 40000
+    (voiceMedia.sampleAgeMs <= 40000 ||
+      voiceMedia.reason.startsWith("last_call_"))
   ) {
     voiceHint += `\n${t("home.voiceMediaStats", {
       sent: voiceMedia.audioPacketsSent,
@@ -318,6 +326,14 @@ export default function Home() {
           )}
           {current?.test && <TestBadge test={current.test} />}
         </div>
+        {!checkingAvailability &&
+          voiceMedia &&
+          (discordVoice !== true ||
+            voiceMedia.reason.startsWith("last_call_")) && (
+            <p className="mt-2 text-[10px] leading-snug text-slate-400">
+              {voiceReasonText}
+            </p>
+          )}
       </div>
 
       {!service?.installed && status?.zapretDir && (
