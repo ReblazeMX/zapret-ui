@@ -193,6 +193,7 @@ struct BrokerPaths {
     requests_dir: PathBuf,
     heartbeat: PathBuf,
     keepalive: PathBuf,
+    shutdown: PathBuf,
 }
 
 /// One persistent elevated helper per GUI process. It is started lazily on
@@ -214,6 +215,7 @@ fn broker_paths() -> AppResult<&'static BrokerPaths> {
         requests_dir: root.join("requests"),
         heartbeat: root.join("heartbeat"),
         keepalive: root.join("keepalive"),
+        shutdown: root.join("shutdown.flag"),
         root,
     };
     let _ = std::fs::write(&paths.keepalive, "keepalive");
@@ -243,11 +245,42 @@ pub fn touch_broker() {
     }
 }
 
+/// Stop the persistent elevated helper before installing an update. Waits for
+/// the broker process to exit and remove its temporary directory, so the NSIS
+/// installer can replace `zapret-ui.exe` without "no permission to close".
+pub async fn shutdown_broker() -> AppResult<()> {
+    let Some(paths) = BROKER.get() else {
+        return Ok(());
+    };
+    let _ = std::fs::write(&paths.shutdown, "shutdown");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if !paths.root.exists() {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // The root directory may fail to remove even though the broker exited;
+    // treat a stale heartbeat as sufficient proof that it is gone.
+    if !heartbeat_fresh(&paths.heartbeat) {
+        return Ok(());
+    }
+    Err(AppError::Op(
+        "elevated helper did not stop in time; quit Zapret UI and retry".into(),
+    ))
+}
+
 fn ensure_broker(app: &AppHandle) -> AppResult<()> {
     let paths = broker_paths()?;
     if heartbeat_fresh(&paths.heartbeat) {
         return Ok(());
     }
+    // A previous update may have requested shutdown; clear the flag before
+    // starting a fresh helper in the same session directory.
+    let _ = std::fs::remove_file(&paths.shutdown);
     let _ = std::fs::write(&paths.keepalive, "keepalive");
     let exe = std::env::current_exe()?;
     let params = format!("--broker \"{}\"", paths.root.display());
@@ -285,6 +318,9 @@ pub fn run_broker(root: &Path) -> i32 {
         })
     };
     loop {
+        if root.join("shutdown.flag").exists() {
+            break;
+        }
         let alive = file_age(&keepalive)
             .map(|age| age < Duration::from_secs(45))
             .unwrap_or(false);
@@ -293,6 +329,9 @@ pub fn run_broker(root: &Path) -> i32 {
         }
         if let Ok(entries) = std::fs::read_dir(&requests_dir) {
             for entry in entries.flatten() {
+                if root.join("shutdown.flag").exists() {
+                    break;
+                }
                 let dir = entry.path();
                 if !dir.is_dir()
                     || !dir.join("request.json").exists()

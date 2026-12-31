@@ -831,6 +831,14 @@ pub async fn get_app_version() -> AppResult<String> {
     Ok(env!("CARGO_PKG_VERSION").to_string())
 }
 
+/// Called by the UI after the update is downloaded and right before launching
+/// the installer: the elevated helper must release the installed executable.
+#[tauri::command]
+pub async fn prepare_for_update(app: AppHandle) -> AppResult<()> {
+    logging::info(&app, "updater", "stopping elevated helper before installing update");
+    crate::elevation::shutdown_broker().await
+}
+
 #[tauri::command]
 pub async fn restart_strategy(app: AppHandle) -> AppResult<FullStatus> {
     let strategy = state_of(&app).config.lock().await.last_strategy.clone();

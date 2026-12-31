@@ -416,6 +416,10 @@ export const useStore = create<Store>((set, get) => ({
   installAppUpdate: async () => {
     const update = pendingUpdate;
     if (!update || get().appUpdateInstalling) return;
+    if (get().busy) {
+      get().toast("warn", get().t("common.busy"));
+      return;
+    }
     set({
       appUpdateInstalling: true,
       appUpdateError: null,
@@ -424,7 +428,7 @@ export const useStore = create<Store>((set, get) => ({
     let total = 0;
     let received = 0;
     try {
-      await update.downloadAndInstall((event) => {
+      await update.download((event) => {
         if (event.event === "Started") {
           total = event.data.contentLength ?? 0;
           received = 0;
@@ -449,6 +453,11 @@ export const useStore = create<Store>((set, get) => ({
           });
         }
       });
+      // The installer runs non-elevated. Stop our persistent elevated helper
+      // first, otherwise Restart Manager cannot close it and the installer
+      // aborts with "no permission to close Zapret UI".
+      await api.prepareForUpdate();
+      await update.install({ restartAfterInstall: true });
       set({ appUpdateInstalling: false });
       get().toast("ok", get().t("toast.appUpdateInstalled"));
       await relaunch();

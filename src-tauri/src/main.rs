@@ -169,6 +169,7 @@ fn main() {
             ipc::open_list_file,
             ipc::open_url,
             ipc::get_app_version,
+            ipc::prepare_for_update,
             ipc::restart_strategy,
         ])
         .run(tauri::generate_context!())

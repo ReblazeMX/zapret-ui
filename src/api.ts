@@ -86,6 +86,7 @@ export const api = {
   openListFile: (name: string) => call<void>("open_list_file", { name }),
   openUrl: (url: string) => call<void>("open_url", { url }),
   getAppVersion: () => call<string>("get_app_version"),
+  prepareForUpdate: () => call<void>("prepare_for_update"),
   restartStrategy: () => call<FullStatus>("restart_strategy"),
 };
 
