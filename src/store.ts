@@ -53,6 +53,7 @@ interface Store {
   init: () => Promise<void>;
   refreshStatus: () => Promise<void>;
   refreshStrategies: () => Promise<void>;
+  refreshAvailability: () => Promise<void>;
   patchConfig: (patch: Partial<AppConfig>, silent?: boolean) => Promise<void>;
   connect: (strategy?: string) => Promise<void>;
   disconnect: () => Promise<void>;
@@ -73,6 +74,7 @@ interface Store {
 
 let toastId = 0;
 let pendingUpdate: Update | null = null;
+let availabilityInFlight = false;
 
 export const useStore = create<Store>((set, get) => ({
   initialized: false,
@@ -212,6 +214,19 @@ export const useStore = create<Store>((set, get) => ({
     }
   },
 
+  refreshAvailability: async () => {
+    if (availabilityInFlight) return;
+    availabilityInFlight = true;
+    try {
+      const availability = await api.getAvailability();
+      set({ availability });
+    } catch {
+      // best-effort; the next status change will retry
+    } finally {
+      availabilityInFlight = false;
+    }
+  },
+
   patchConfig: async (patch, silent) => {
     // Always merge into the freshest backend config: commands like
     // download_pack/set_zapret_dir mutate it server-side.
@@ -234,7 +249,11 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   connect: async (strategy) => {
-    set({ connection: { phase: "connecting", step: "uac", error: null }, busy: true });
+    set({
+      connection: { phase: "connecting", step: "uac", error: null },
+      busy: true,
+      availability: null,
+    });
     try {
       const status = await api.connect(strategy);
       set({ status, connection: { phase: "idle", step: "done", error: null } });
@@ -276,7 +295,11 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   autoConnect: async () => {
-    set({ connection: { phase: "connecting", step: "install", error: null }, busy: true });
+    set({
+      connection: { phase: "connecting", step: "install", error: null },
+      busy: true,
+      availability: null,
+    });
     try {
       const status = await api.autoConnect();
       set({ status, connection: { phase: "idle", step: "done", error: null } });

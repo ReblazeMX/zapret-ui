@@ -25,6 +25,8 @@ export default function Home() {
   const disconnect = useStore((s) => s.disconnect);
   const testStrategy = useStore((s) => s.testStrategy);
   const setScreen = useStore((s) => s.setScreen);
+  const availability = useStore((s) => s.availability);
+  const refreshAvailability = useStore((s) => s.refreshAvailability);
 
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
@@ -35,6 +37,15 @@ export default function Home() {
   const service = status?.service;
   const running = service?.state === "RUNNING" && service?.winwsRunning;
   const connecting = connection.phase === "connecting" || (busy && autoProgress !== null);
+  // While a connection is being established (or the service is running but
+  // availability has not been probed yet), both badges stay grey instead of
+  // falling back to stale cached test results.
+  const checkingAvailability = connecting || (running && availability === null);
+  useEffect(() => {
+    if (running && !connecting && availability === null) {
+      void refreshAvailability();
+    }
+  }, [running, connecting, availability, refreshAvailability]);
 
   const powerState: PowerState = connecting
     ? "connecting"
@@ -70,8 +81,12 @@ export default function Home() {
     if (found.length === 0) return null;
     return found.some((x) => x.ok);
   };
-  const youtube = useStore((s) => s.availability)?.youtube ?? targetOk(["YouTubeWeb", "YouTubeShort"]);
-  const discord = useStore((s) => s.availability)?.discord ?? targetOk(["DiscordMain", "DiscordGateway"]);
+  const youtube = checkingAvailability
+    ? null
+    : availability?.youtube ?? targetOk(["YouTubeWeb", "YouTubeShort"]);
+  const discord = checkingAvailability
+    ? null
+    : availability?.discord ?? targetOk(["DiscordMain", "DiscordGateway"]);
 
   const availabilityBadge = (label: string, ok: boolean | null) => (
     <span
@@ -86,7 +101,7 @@ export default function Home() {
       <span
         className={`h-1.5 w-1.5 rounded-full ${
           ok === null ? "bg-slate-400" : ok ? "bg-ok" : "bg-bad"
-        }`}
+        } ${ok === null && checkingAvailability ? "animate-pulse" : ""}`}
       />
       {label}
     </span>
