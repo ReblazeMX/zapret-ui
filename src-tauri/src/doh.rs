@@ -106,13 +106,13 @@ pub async fn resolve(host: &str) -> Vec<IpAddr> {
 fn client_with_ip(
     host: &str,
     ip: IpAddr,
-    timeout_secs: u64,
-    connect_timeout_secs: u64,
+    timeout: Duration,
+    connect_timeout: Duration,
     user_agent: &str,
 ) -> Option<reqwest::Client> {
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(timeout_secs))
-        .connect_timeout(Duration::from_secs(connect_timeout_secs))
+        .timeout(timeout)
+        .connect_timeout(connect_timeout)
         .no_proxy()
         .user_agent(user_agent)
         .use_native_tls()
@@ -121,45 +121,48 @@ fn client_with_ip(
         .ok()
 }
 
-/// Check that `https://<host>/` answers. Connections are spread over several
-/// DoH-resolved addresses in parallel: single YouTube IPs are often flaky
-/// (one times out while another answers), which used to show "YouTube: not
-/// working" even though the site opened fine in a browser.
+/// Check that `https://<host>/` answers. DoH usually returns several addresses
+/// and on some ISPs roughly half of them time out while others answer in under
+/// a second. We therefore walk through ALL DoH addresses sequentially with a
+/// short connect timeout instead of firing parallel requests at the first few.
 pub async fn probe_host(host: &str, timeout_secs: u64) -> bool {
     let url = format!("https://{host}/");
-    let connect_timeout = timeout_secs.saturating_sub(2).max(2);
-    let mut clients: Vec<reqwest::Client> = Vec::new();
-    for ip in resolve(host).await.into_iter().take(4) {
-        if let Some(client) =
-            client_with_ip(host, ip, timeout_secs, connect_timeout, "curl/8.0")
-        {
-            clients.push(client);
-        }
-    }
-    if clients.is_empty() {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs.max(2));
+    let ips = resolve(host).await;
+    if ips.is_empty() {
         // DoH failed: fall back to the system resolver.
-        if let Ok(client) = reqwest::Client::builder()
-            .timeout(Duration::from_secs(timeout_secs))
-            .connect_timeout(Duration::from_secs(connect_timeout))
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        let Ok(client) = reqwest::Client::builder()
+            .timeout(remaining.min(Duration::from_secs(6)))
+            .connect_timeout(remaining.min(Duration::from_secs(4)))
             .no_proxy()
             .user_agent("curl/8.0")
             .use_native_tls()
             .build()
-        {
-            clients.push(client);
+        else {
+            return false;
+        };
+        return client.get(&url).send().await.is_ok();
+    }
+    for ip in ips {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        let timeout = remaining.min(Duration::from_secs(4));
+        let connect_timeout = remaining.min(Duration::from_millis(1500));
+        let Some(client) = client_with_ip(host, ip, timeout, connect_timeout, "curl/8.0") else {
+            continue;
+        };
+        if client.get(&url).send().await.is_ok() {
+            return true;
         }
     }
-    if clients.is_empty() {
-        return false;
-    }
-    let futures = clients.iter().map(|client| {
-        let url = url.clone();
-        async move { client.get(&url).send().await.is_ok() }
-    });
-    futures_util::future::join_all(futures)
-        .await
-        .into_iter()
-        .any(|ok| ok)
+    false
 }
 
 #[cfg(test)]

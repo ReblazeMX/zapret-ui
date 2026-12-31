@@ -139,14 +139,27 @@ pub struct Availability {
     pub discord: bool,
 }
 
+static AVAILABILITY_CACHE: std::sync::OnceLock<
+    tokio::sync::Mutex<Option<(std::time::Instant, Availability)>>,
+> = std::sync::OnceLock::new();
+
 async fn compute_availability() -> Availability {
-    // DoH resolution + several addresses in parallel: a single YouTube IP or
-    // single attempt is often flaky even though the site works in a browser.
+    // Coalesce concurrent probes (startup probe + UI request) and reuse the
+    // result briefly, so we do not hammer the network with duplicate checks.
+    let cache = AVAILABILITY_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+    let mut guard = cache.lock().await;
+    if let Some((at, value)) = guard.as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(3) {
+            return value.clone();
+        }
+    }
     let (discord, youtube) = tokio::join!(
         crate::doh::probe_host("discord.com", 6),
-        crate::doh::probe_host("www.youtube.com", 6),
+        crate::doh::probe_host("www.youtube.com", 10),
     );
-    Availability { youtube, discord }
+    let value = Availability { youtube, discord };
+    *guard = Some((std::time::Instant::now(), value.clone()));
+    value
 }
 
 pub async fn probe_availability(app: &AppHandle) {
