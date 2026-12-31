@@ -39,12 +39,11 @@ const CONNECT_TIMEOUT_MS: i64 = 12_000;
 const STATE_TTL_MS: i64 = 90_000;
 /// Samples further apart than this belong to different voice sessions.
 const SESSION_GAP_MS: i64 = 45_000;
-/// How long a failed/successful last attempt stays visible after the call
-/// ended. This is what makes short calls that fail after one stats sample
-/// (the common "RTC connected, then drops" case) show up as red.
-const LAST_FAILURE_TTL_MS: i64 = 60 * 60 * 1000;
-const LAST_SUCCESS_TTL_MS: i64 = 15 * 60 * 1000;
-const LAST_NEUTRAL_TTL_MS: i64 = 30 * 60 * 1000;
+/// Keep the last real call result for as long as Discord's WebRTC logs are
+/// retained. Without this the badge silently falls back to grey after an hour,
+/// even though the last attempt failed. The UI labels these states as
+/// "last call attempt", so the age is clear.
+const LAST_ATTEMPT_TTL_MS: i64 = MAX_LOG_AGE.as_millis() as i64;
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -404,7 +403,7 @@ fn apply_last_attempt(now_ms: i64, inputs: &MediaInputs, result: &mut VoiceMedia
         return false;
     };
     let age = now_ms - latest_transport.ts_ms;
-    if age < 0 || age > LAST_FAILURE_TTL_MS {
+    if age < 0 || age > LAST_ATTEMPT_TTL_MS {
         return false;
     }
 
@@ -426,7 +425,7 @@ fn apply_last_attempt(now_ms: i64, inputs: &MediaInputs, result: &mut VoiceMedia
         })
         .collect();
     let Some(latest_audio) = session_audio.last().copied() else {
-        if age > LAST_NEUTRAL_TTL_MS {
+        if age > LAST_ATTEMPT_TTL_MS {
             return false;
         }
         result.status = None;
@@ -479,14 +478,6 @@ fn apply_last_attempt(now_ms: i64, inputs: &MediaInputs, result: &mut VoiceMedia
         (None, "last_call_no_audio")
     };
 
-    let ttl = match status {
-        Some(true) => LAST_SUCCESS_TTL_MS,
-        Some(false) => LAST_FAILURE_TTL_MS,
-        None => LAST_NEUTRAL_TTL_MS,
-    };
-    if age > ttl {
-        return false;
-    }
     result.status = status;
     result.reason = reason.into();
     true
@@ -623,7 +614,7 @@ mod tests {
 
     #[test]
     fn no_recent_call_is_unknown() {
-        let now = 1_000_000;
+        let now = 2_000_000_000;
         let old = inputs(
             vec![audio(0, 100, 0), audio(10_000, 180, 0)],
             vec![
@@ -662,7 +653,7 @@ mod tests {
 
     #[test]
     fn last_failed_attempt_eventually_expires() {
-        let now = 10_000_000;
+        let now = 2_000_000_000;
         let old = inputs(
             vec![audio(900_000, 23, 0)],
             vec![transport(900_000, 23, 0, 1069, 0)],
