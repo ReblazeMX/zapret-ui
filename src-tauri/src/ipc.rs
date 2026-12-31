@@ -323,6 +323,7 @@ pub async fn set_zapret_dir(app: AppHandle, path: String) -> AppResult<FullStatu
     }
     let state = state_of(&app);
     let _ = engine_settings::ensure_user_lists(&p);
+    let _ = strategies::ensure_ui_strategies(&p);
     state.config.lock().await.zapret_dir = Some(p.to_string_lossy().to_string());
     state.config.lock().await.save()?;
     logging::info(&app, "config", format!("zapret dir set to {}", p.display()));

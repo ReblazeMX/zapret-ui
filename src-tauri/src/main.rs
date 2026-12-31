@@ -48,6 +48,12 @@ fn main() {
             let _ = config.save();
         }
     }
+    if let Some(dir) = &config.zapret_dir {
+        let path = std::path::Path::new(dir);
+        if paths::is_valid_zapret_dir(path) {
+            let _ = strategies::ensure_ui_strategies(path);
+        }
+    }
     let start_minimized = config.start_minimized;
     let state = Arc::new(state::AppState::new(config));
     let setup_state = state.clone();

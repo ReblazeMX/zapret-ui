@@ -30,6 +30,9 @@ VPN-подобная GUI-оболочка для [Flowseal/zapret-discord-youtub
   Автоподбор централизован в `autoselect.rs`: единый ранжированный список (рабочие избранные →
   рабочие по доле успешных целей → непроверенные → нерабочие), перебор до первой рабочей
   стратегии через один helper-сеанс; его используют кнопка «Авто», онбординг и watchdog.
+  Собственные стратегии Zapret UI (`general (Zapret UI ++).bat`,
+  `general (Zapret UI ++ YouTube).bat`, `general (Zapret UI ++ Discord).bat`) встроены в exe
+  и автоматически пересоздаются при запуске и после обновления пака — обновления их не удаляют.
   QUIC-проверка нативно не выполняется (требует генерации валидных QUIC Initial-пакетов);
   QUIC-трафик обрабатывается самими стратегиями. Fallback — оригинальный
   `utils\test zapret.ps1` с парсингом отчёта (кнопка PS1 на экране стратегий).
@@ -115,6 +118,33 @@ pnpm tauri build
 (и раз в час, если включена автопроверка) и показывает окно «Доступно обновление» с описанием
 изменений и кнопками «Обновить», «Позже» и «Не напоминать». Пропущенная версия сохраняется
 в `ignoredUpdateVersion` конфига; ручная проверка в настройках показывает обновление всегда.
+
+### Подпись exe и установщика (антивирус Windows / SmartScreen)
+
+Неподписанные сборки могут вызывать ложные срабатывания Microsoft Defender или предупреждение
+SmartScreen «Неизвестный издатель» — это вопрос репутации и подписи, а не кода приложения.
+В `tauri.conf.json` включён хук `bundle.windows.signCommand` (`scripts/sign-windows.ps1`),
+который подписывает `zapret-ui.exe` и NSIS-установщик через `signtool` (Windows SDK).
+Без настроенного сертификата хук ничего не делает и сборка остаётся неподписанной.
+
+Как включить подпись после получения сертификата кода (OV/EV, обычный или Azure Trusted Signing):
+
+```powershell
+# вариант 1: сертификат установлен в хранилище CurrentUser\My
+$env:ZAPRET_UI_CERT_THUMBPRINT = "<SHA1 отпечаток сертификата>"
+# вариант 2: PFX-файл
+$env:ZAPRET_UI_PFX_PATH = "C:\path\to\cert.pfx"
+$env:ZAPRET_UI_PFX_PASSWORD = "<пароль>"
+# необязательно: свой RFC3161 timestamp-сервер
+$env:ZAPRET_UI_TIMESTAMP_URL = "http://timestamp.digicert.com"
+pnpm tauri build
+```
+
+После сборки подпись можно проверить: `Get-AuthenticodeSignature <файл>` (статус `Valid`).
+Ложное срабатывание Defender также можно отправить на проверку в Microsoft:
+<https://www.microsoft.com/en-us/wdsi/filesubmission>. Учтите, что Defender может ругаться и на
+сторонний `winws2.exe`/WinDivert из папки zapret — тогда это вопрос к пакету Flowseal, а не к
+Zapret UI.
 
 ## Совместимость с service.bat
 

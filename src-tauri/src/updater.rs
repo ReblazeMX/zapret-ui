@@ -260,6 +260,9 @@ pub async fn update_pack(app: &AppHandle, dir: &Path) -> AppResult<UpdateOutcome
 
     let _ = app.emit("update-progress", json!({ "phase": "install", "percent": 0 }));
     elevation::run_transaction(app, ops, 300).await?;
+    // Keep Zapret UI's own strategies in sync with the app after the pack
+    // files were replaced.
+    let _ = strategies::ensure_ui_strategies(dir);
     let _ = std::fs::remove_dir_all(&work);
     let _ = app.emit("update-progress", json!({ "phase": "done", "percent": 100 }));
     logging::info(app, "updater", format!("pack updated to {version}"));
@@ -331,6 +334,7 @@ pub async fn download_pack(app: &AppHandle, dest: &Path) -> AppResult<()> {
     })];
     elevation::run_transaction(app, ops, 180).await?;
     let _ = engine_settings::ensure_user_lists(dest);
+    let _ = strategies::ensure_ui_strategies(dest);
     let _ = app.emit("update-progress", json!({ "phase": "done", "percent": 100 }));
     Ok(())
 }

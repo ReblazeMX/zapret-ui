@@ -34,6 +34,12 @@
     "active": true,
     "targets": ["nsis"],
     "createUpdaterArtifacts": true,
+    "publisher": "Zapret UI",
+    "copyright": "Copyright © 2026 Zapret UI contributors",
+    "homepage": "https://github.com/ReblazeMX/zapret-ui",
+    "category": "Utility",
+    "shortDescription": "GUI for Zapret DPI bypass (Flowseal zapret-discord-youtube)",
+    "longDescription": "Zapret UI is a VPN-style Windows GUI that manages the zapret WinDivert service and DPI bypass strategies from the Flowseal zapret-discord-youtube pack.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -44,6 +50,17 @@
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
+      },
+      "signCommand": {
+        "cmd": "powershell",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "../scripts/sign-windows.ps1",
+          "%1"
+        ]
       },
       "nsis": {
         "installMode": "currentUser",

@@ -22,6 +22,43 @@ pub struct ParsedStrategy {
     pub bin_path: String,
 }
 
+/// Strategies shipped by Zapret UI itself. They are written into the zapret
+/// pack folder and refreshed from the templates embedded in the executable,
+/// so updates of the pack or of Zapret UI cannot remove or corrupt them.
+const UI_STRATEGIES: &[(&str, &str)] = &[
+    (
+        "general (Zapret UI ++).bat",
+        include_str!("../templates/ui-general-plus.bat"),
+    ),
+    (
+        "general (Zapret UI ++ YouTube).bat",
+        include_str!("../templates/ui-youtube-plus.bat"),
+    ),
+    (
+        "general (Zapret UI ++ Discord).bat",
+        include_str!("../templates/ui-discord-plus.bat"),
+    ),
+];
+
+/// Create or refresh Zapret UI's own `++` strategies in the pack folder.
+/// Returns Ok(()) when the folder does not exist yet.
+pub fn ensure_ui_strategies(dir: &Path) -> AppResult<()> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    for (name, content) in UI_STRATEGIES {
+        let path = dir.join(name);
+        let normalized = content.replace("\r\n", "\n").replace('\n', "\r\n");
+        let up_to_date = std::fs::read_to_string(&path)
+            .map(|text| text == normalized)
+            .unwrap_or(false);
+        if !up_to_date {
+            std::fs::write(&path, normalized)?;
+        }
+    }
+    Ok(())
+}
+
 fn natural_key(name: &str) -> String {
     let mut out = String::new();
     let mut digits = String::new();
@@ -43,6 +80,7 @@ fn natural_key(name: &str) -> String {
 }
 
 pub fn list_strategies(dir: &Path) -> AppResult<Vec<Strategy>> {
+    let _ = ensure_ui_strategies(dir);
     let mut entries: Vec<String> = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
@@ -316,6 +354,32 @@ mod tests {
     #[test]
     fn natural_sort_key() {
         assert!(natural_key("general (ALT2).bat") < natural_key("general (ALT10).bat"));
+    }
+
+    #[test]
+    fn ui_plus_strategies_are_created_and_valid() {
+        let dir = std::env::temp_dir().join(format!("zapret-ui-test-{}", rand::random::<u32>()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        ensure_ui_strategies(&dir).unwrap();
+        let vars = vars();
+        let list = list_strategies(&dir).unwrap();
+        let ui: Vec<_> = list
+            .iter()
+            .filter(|s| s.file.contains("Zapret UI ++"))
+            .collect();
+        assert_eq!(ui.len(), 3, "UI strategies: {:?}", list.iter().map(|s| &s.file).collect::<Vec<_>>());
+        for strategy in &ui {
+            let parsed = parse_strategy(&dir, &strategy.file, &vars).unwrap();
+            assert!(parsed.args_raw.starts_with("--chdir"));
+            assert!(!parsed.args_raw.contains('%'), "{}: unsubstituted variable", strategy.file);
+            assert!(!parsed.args_raw.contains('^'), "{}: leftover continuation", strategy.file);
+            assert!(parsed.bin_path.contains("winws2.exe\""));
+        }
+        // A deleted managed strategy is restored on the next sync.
+        std::fs::remove_file(dir.join("general (Zapret UI ++).bat")).unwrap();
+        ensure_ui_strategies(&dir).unwrap();
+        assert!(dir.join("general (Zapret UI ++).bat").is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // Compatibility check against a real zapret-discord-youtube checkout:
