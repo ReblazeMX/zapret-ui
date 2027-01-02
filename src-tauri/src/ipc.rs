@@ -147,6 +147,29 @@ static AVAILABILITY_CACHE: std::sync::OnceLock<
     tokio::sync::Mutex<Option<(std::time::Instant, Availability)>>,
 > = std::sync::OnceLock::new();
 
+/// Voice status used by the home screen. With no active/last call media result
+/// the automatic no-call preflight wins: TLS to the real voice-control server
+/// plus UDP IP Discovery. Both checks come from the Discord client logs and do
+/// not require joining a call.
+async fn voice_status() -> crate::voice_media::VoiceMedia {
+    let mut media = crate::voice_media::check_voice_media().await;
+    if !crate::voice_media::needs_preflight(&media.reason) {
+        return media;
+    }
+    let preflight = crate::voice::check_discord_voice().await;
+    if let Some(ok) = preflight.available {
+        media.status = Some(ok);
+        media.reason = if ok { "preflight_ok" } else { "preflight_failed" }.into();
+        media.audio_packets_sent = 0;
+        media.audio_packets_failed = 0;
+        media.bytes_sent = 0;
+        media.bytes_received = 0;
+        media.rtt_ms = None;
+        media.sample_age_ms = None;
+    }
+    media
+}
+
 async fn compute_availability() -> Availability {
     // Coalesce concurrent probes (startup probe + UI request) and reuse the
     // result briefly, so we do not hammer the network with duplicate checks.
@@ -160,21 +183,8 @@ async fn compute_availability() -> Availability {
     let (discord, youtube, voice) = tokio::join!(
         crate::doh::probe_host("discord.com", 6),
         crate::doh::probe_host("www.youtube.com", 10),
-        crate::voice_media::check_voice_media(),
+        voice_status(),
     );
-    // The UDP IP Discovery preflight is useful when no call is active: it
-    // verifies that the current strategy still reaches a real voice server.
-    // It is logged only and never promoted to green for the voice-media badge.
-    if voice.status.is_none() {
-        let preflight = crate::voice::check_discord_voice().await;
-        log::info!(
-            target: "zapret_ui",
-            "[probe] discord_voice_handshake={:?} endpoints={} replies={}",
-            preflight.available,
-            preflight.endpoints,
-            preflight.replies
-        );
-    }
     let value = Availability {
         youtube,
         discord,
@@ -225,7 +235,7 @@ pub async fn get_availability(app: AppHandle, force: Option<bool>) -> AppResult<
 
 #[tauri::command]
 pub async fn get_voice_media() -> AppResult<crate::voice_media::VoiceMedia> {
-    Ok(crate::voice_media::check_voice_media().await)
+    Ok(voice_status().await)
 }
 
 #[tauri::command]

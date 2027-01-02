@@ -480,6 +480,15 @@ fn apply_last_attempt(now_ms: i64, inputs: &MediaInputs, result: &mut VoiceMedia
 }
 
 /// Check actual Discord voice media transmission from the client's own logs.
+/// These states have no active call to judge, so the UI may show the automatic
+/// TLS + UDP readiness preflight instead.
+pub fn needs_preflight(reason: &str) -> bool {
+    matches!(
+        reason,
+        "no_call" | "no_logs" | "last_call_ok" | "last_call_failed" | "last_call_no_audio"
+    )
+}
+
 pub async fn check_voice_media() -> VoiceMedia {
     let inputs = tokio::task::spawn_blocking(load_inputs).await.unwrap_or_default();
     evaluate(chrono::Utc::now().timestamp_millis(), &inputs)

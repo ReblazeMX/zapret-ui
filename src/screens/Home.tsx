@@ -45,6 +45,10 @@ function voiceHintKey(reason: string): TKey {
       return "home.voiceLastFailed";
     case "last_call_no_audio":
       return "home.voiceLastNoAudio";
+    case "preflight_ok":
+      return "home.voicePreflightOk";
+    case "preflight_failed":
+      return "home.voicePreflightFailed";
     default:
       return "home.voiceFailed";
   }
@@ -329,7 +333,8 @@ export default function Home() {
         {!checkingAvailability &&
           voiceMedia &&
           (discordVoice !== true ||
-            voiceMedia.reason.startsWith("last_call_")) && (
+            voiceMedia.reason.startsWith("last_call_") ||
+            voiceMedia.reason.startsWith("preflight_")) && (
             <p className="mt-2 text-[10px] leading-snug text-slate-400">
               {voiceReasonText}
             </p>

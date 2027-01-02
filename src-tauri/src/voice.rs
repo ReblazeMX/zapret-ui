@@ -13,10 +13,12 @@
 //! misleading green/red.
 
 use std::collections::HashSet;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
+use native_tls::TlsConnector;
 use tokio::net::UdpSocket;
 
 const VOICE_UDP_PORTS: &[(u16, u16)] = &[(19294, 19344), (50000, 50100)];
@@ -24,8 +26,10 @@ const VOICE_UDP_PORTS: &[(u16, u16)] = &[(19294, 19344), (50000, 50100)];
 /// considered fresh enough to assert that voice is broken.
 const MAX_LOG_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 const MAX_ENDPOINTS: usize = 8;
+const MAX_TLS_HOSTS: usize = 4;
 const PROBE_ATTEMPTS: usize = 2;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1200);
+const PREFLIGHT_CACHE_TTL: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Default)]
 pub struct VoiceCheck {
@@ -33,6 +37,8 @@ pub struct VoiceCheck {
     pub available: Option<bool>,
     pub endpoints: usize,
     pub replies: usize,
+    pub tls_hosts: usize,
+    pub tls_ok: usize,
 }
 
 fn discovery_request(ssrc: u32) -> [u8; 74] {
@@ -100,6 +106,48 @@ fn extract_endpoints(text: &str, seen: &mut HashSet<SocketAddr>, out: &mut Vec<S
     }
 }
 
+/// Extract `wss://<voice-host>.discord.media:<port>` endpoints from Discord
+/// logs. The voice control WebSocket is protected by TLS; unlike UDP voice
+/// media, its TLS handshake can be checked without joining a call.
+fn extract_voice_hosts(
+    text: &str,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<(String, u16)>,
+) {
+    let mut rest = text;
+    while let Some(start) = rest.find("wss://") {
+        rest = &rest[start + 6..];
+        let end = rest
+            .find(|c: char| {
+                c == '/'
+                    || c == '?'
+                    || c == '#'
+                    || c.is_whitespace()
+                    || c == '"'
+                    || c == '\''
+                    || c == ','
+                    || c == ')'
+            })
+            .unwrap_or(rest.len());
+        let authority = &rest[..end];
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((host, port)) => match port.parse::<u16>() {
+                Ok(port) => (host, port),
+                Err(_) => (authority, 443),
+            },
+            None => (authority, 443),
+        };
+        let host = host.to_ascii_lowercase();
+        if host == "discord.media" || host.ends_with(".discord.media") {
+            let key = format!("{host}:{port}");
+            if seen.insert(key) {
+                out.push((host, port));
+            }
+        }
+        rest = &rest[end..];
+    }
+}
+
 /// Smaller value = tried first. Discord's own networks are the most likely
 /// to contain an active voice server; other addresses may be stale candidates.
 fn endpoint_priority(addr: SocketAddr) -> u8 {
@@ -131,7 +179,7 @@ fn voice_log_dir_from_env() -> Vec<PathBuf> {
     dirs
 }
 
-fn recent_webrtc_logs(dir: &Path) -> Vec<PathBuf> {
+fn recent_logs(dir: &Path, needle: &str, take: usize) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -143,7 +191,7 @@ fn recent_webrtc_logs(dir: &Path) -> Vec<PathBuf> {
                 .file_name()
                 .to_string_lossy()
                 .to_ascii_lowercase()
-                .contains("webrtc")
+                .contains(needle)
         })
         .filter_map(|entry| {
             let modified = entry.metadata().ok()?.modified().ok()?;
@@ -154,16 +202,27 @@ fn recent_webrtc_logs(dir: &Path) -> Vec<PathBuf> {
         })
         .collect();
     files.sort_by(|a, b| b.0.cmp(&a.0));
-    files.into_iter().take(4).map(|(_, path)| path).collect()
+    files.into_iter().take(take).map(|(_, path)| path).collect()
 }
 
-/// Read recent Discord WebRTC logs and return voice-server candidates.
+#[derive(Default)]
+struct VoiceCandidates {
+    endpoints: Vec<SocketAddr>,
+    hosts: Vec<(String, u16)>,
+}
+
+/// Read recent Discord WebRTC/renderer logs and return voice-server
+/// candidates: UDP IP Discovery endpoints and TLS voice-control hostnames.
 ///
 /// This is blocking file I/O and is therefore executed on a blocking task.
-fn load_candidates() -> Vec<SocketAddr> {
+fn load_candidates() -> VoiceCandidates {
     let mut files = Vec::new();
     for dir in voice_log_dir_from_env() {
-        files.extend(recent_webrtc_logs(&dir));
+        files.extend(recent_logs(&dir, "webrtc", 4));
+        // The renderer log contains the voice control URL and, around a
+        // call, the selected media server. One current file is enough and
+        // avoids reading the large rotated renderer history.
+        files.extend(recent_logs(&dir, "renderer_js", 1));
     }
     files.sort_by_key(|path| {
         std::fs::metadata(path)
@@ -174,7 +233,9 @@ fn load_candidates() -> Vec<SocketAddr> {
 
     let mut seen = HashSet::new();
     let mut endpoints = Vec::new();
-    for file in files.into_iter().take(4) {
+    let mut seen_hosts = HashSet::new();
+    let mut hosts = Vec::new();
+    for file in files.into_iter().take(5) {
         // WebRTC logs may contain non-UTF-8 bytes in diagnostic dumps;
         // read_to_string would reject the whole file, so decode lossily.
         let Ok(bytes) = std::fs::read(&file) else {
@@ -182,10 +243,16 @@ fn load_candidates() -> Vec<SocketAddr> {
         };
         let text = String::from_utf8_lossy(&bytes);
         extract_endpoints(&text, &mut seen, &mut endpoints);
+        extract_voice_hosts(&text, &mut seen_hosts, &mut hosts);
     }
     endpoints.sort_by_key(|addr| endpoint_priority(*addr));
     endpoints.truncate(MAX_ENDPOINTS);
-    endpoints
+    // Prefer the most recently discovered voice-control hosts. The renderer
+    // log is appended chronologically, so later entries win.
+    if hosts.len() > MAX_TLS_HOSTS {
+        hosts = hosts.split_off(hosts.len() - MAX_TLS_HOSTS);
+    }
+    VoiceCandidates { endpoints, hosts }
 }
 
 async fn probe_endpoint(addr: SocketAddr) -> bool {
@@ -219,23 +286,100 @@ async fn probe_endpoint(addr: SocketAddr) -> bool {
     false
 }
 
+fn tls_probe_blocking(host: String, port: u16, ips: Vec<IpAddr>) -> bool {
+    let Ok(connector) = TlsConnector::builder().build() else {
+        return false;
+    };
+    let mut addresses: Vec<SocketAddr> = ips
+        .into_iter()
+        .map(|ip| SocketAddr::new(ip, port))
+        .collect();
+    if addresses.is_empty() {
+        if let Ok(resolved) = (host.as_str(), port).to_socket_addrs() {
+            addresses.extend(resolved);
+        }
+    }
+    for address in addresses {
+        let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_millis(1500)) else {
+            continue;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+        if connector.clone().connect(&host, stream).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+async fn probe_tls_host(host: String, port: u16) -> bool {
+    let ips = crate::doh::resolve(&host).await;
+    tokio::task::spawn_blocking(move || tls_probe_blocking(host, port, ips))
+        .await
+        .unwrap_or(false)
+}
+
+static PREFLIGHT_CACHE: OnceLock<tokio::sync::Mutex<Option<(tokio::time::Instant, VoiceCheck)>>> =
+    OnceLock::new();
+
 /// Check the native Discord voice handshake through the real voice servers
 /// recently used by the installed Discord client.
 pub async fn check_discord_voice() -> VoiceCheck {
-    let endpoints = tokio::task::spawn_blocking(load_candidates)
+    // TLS probing is cached briefly so the 4-second UI poll does not create
+    // a new HTTPS/TCP connection to Discord every time.
+    let cache = PREFLIGHT_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+    let mut guard = cache.lock().await;
+    if let Some((at, value)) = guard.as_ref() {
+        if at.elapsed() < PREFLIGHT_CACHE_TTL {
+            return value.clone();
+        }
+    }
+    let candidates = tokio::task::spawn_blocking(load_candidates)
         .await
         .unwrap_or_default();
-    if endpoints.is_empty() {
-        return VoiceCheck::default();
-    }
-    let results =
-        futures_util::future::join_all(endpoints.iter().copied().map(probe_endpoint)).await;
+    let results = futures_util::future::join_all(
+        candidates
+            .endpoints
+            .iter()
+            .copied()
+            .map(probe_endpoint),
+    )
+    .await;
     let replies = results.into_iter().filter(|ok| *ok).count();
-    VoiceCheck {
-        available: Some(replies > 0),
-        endpoints: endpoints.len(),
+    let tls_results = futures_util::future::join_all(
+        candidates
+            .hosts
+            .iter()
+            .cloned()
+            .map(|(host, port)| probe_tls_host(host, port)),
+    )
+    .await;
+    let tls_ok = tls_results.into_iter().filter(|ok| *ok).count();
+    let udp_status = if candidates.endpoints.is_empty() {
+        None
+    } else {
+        Some(replies > 0)
+    };
+    let tls_status = if candidates.hosts.is_empty() {
+        None
+    } else {
+        Some(tls_ok > 0)
+    };
+    let available = match (udp_status, tls_status) {
+        (Some(udp), Some(tls)) => Some(udp && tls),
+        (Some(udp), None) => Some(udp),
+        (None, Some(tls)) => Some(tls),
+        (None, None) => None,
+    };
+    let value = VoiceCheck {
+        available,
+        endpoints: candidates.endpoints.len(),
         replies,
-    }
+        tls_hosts: candidates.hosts.len(),
+        tls_ok,
+    };
+    *guard = Some((tokio::time::Instant::now(), value.clone()));
+    value
 }
 
 #[cfg(test)]
@@ -289,18 +433,45 @@ mod tests {
         assert!(endpoint_priority(high) < endpoint_priority(low));
     }
 
+    #[test]
+    fn extracts_voice_control_tls_hosts() {
+        let text = "\
+            wss://finland14008.discord.media:443/ and wss://gateway.discord.gg/?v=9\n\
+            [CONNECT] wss://finland14144.discord.media:443/\n";
+        let mut seen = HashSet::new();
+        let mut hosts = Vec::new();
+        extract_voice_hosts(text, &mut seen, &mut hosts);
+        assert_eq!(
+            hosts,
+            vec![
+                ("finland14008.discord.media".to_string(), 443),
+                ("finland14144.discord.media".to_string(), 443),
+            ]
+        );
+    }
+
     #[tokio::test]
     #[ignore = "requires Discord logs and network access"]
     async fn live_discord_voice_probe() {
         println!("log dirs: {:?}", voice_log_dir_from_env());
         for dir in voice_log_dir_from_env() {
-            println!("recent logs in {dir:?}: {:?}", recent_webrtc_logs(&dir));
+            println!(
+                "recent logs in {dir:?}: {:?}",
+                recent_logs(&dir, "webrtc", 4)
+            );
         }
         let result = check_discord_voice().await;
         println!(
-            "discord voice: {:?} (endpoints={}, replies={})",
-            result.available, result.endpoints, result.replies
+            "discord voice: {:?} (endpoints={}, replies={}, tls_hosts={}, tls_ok={})",
+            result.available,
+            result.endpoints,
+            result.replies,
+            result.tls_hosts,
+            result.tls_ok
         );
-        assert_eq!(result.endpoints > 0, result.available.is_some());
+        assert_eq!(
+            result.endpoints > 0 || result.tls_hosts > 0,
+            result.available.is_some()
+        );
     }
 }
