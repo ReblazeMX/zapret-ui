@@ -1,25 +1,21 @@
-//! Per-process network traffic monitor.
+//! Aggregate network traffic monitor.
 //!
 //! Runs inside the elevated helper process. Opens a second WinDivert handle in
-//! read-only sniff mode (packets are not dropped or modified) and attributes
-//! TCP/UDP packets to processes by mapping local ports from the Windows TCP/UDP
-//! endpoint tables. A snapshot is written to a JSON file a few times per second
-//! for the GUI to display.
+//! read-only sniff mode (packets are not dropped or modified) and counts the
+//! total TCP/UDP traffic sent and received. A snapshot is written to a JSON
+//! file twice per second for the GUI to display.
 
-use std::collections::HashMap;
 use std::ffi::c_void;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::BOOL;
 use windows::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
-    MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+    FreeMibTable, GetUnicastIpAddressTable, MIB_UNICASTIPADDRESS_TABLE,
 };
-
-use crate::service;
+use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC};
 
 type WdOpen = unsafe extern "system" fn(*const std::os::raw::c_char, i32, i16, u64) -> isize;
 type WdRecv =
@@ -32,17 +28,6 @@ static MONITOR_CLOSE: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TrafficProcess {
-    pub pid: u32,
-    pub name: String,
-    pub up: u64,
-    pub down: u64,
-    pub rate_up: f64,
-    pub rate_down: f64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct TrafficSnapshot {
     pub timestamp_ms: i64,
     pub uptime_secs: u64,
@@ -50,7 +35,6 @@ pub struct TrafficSnapshot {
     pub total_down: u64,
     pub rate_up: f64,
     pub rate_down: f64,
-    pub processes: Vec<TrafficProcess>,
 }
 
 fn close_monitor_handle() {
@@ -144,10 +128,7 @@ pub fn start(dll_path: &str, out_path: &str, stop_path: &str) -> Result<(), Stri
 fn monitor_loop(recv: WdRecv, out_path: &str, stop_path: &str) {
     let mut packet = vec![0u8; 65535];
     let mut address = [0u8; 256];
-    let mut port_map: HashMap<(u8, u16), u32> = HashMap::new();
-    let mut names: HashMap<u32, String> = HashMap::new();
-    let mut stats: HashMap<u32, (u64, u64)> = HashMap::new();
-    let mut prev_stats: HashMap<u32, (u64, u64)> = HashMap::new();
+    let mut local_ips: Vec<IpAddr> = Vec::new();
     let mut total_up: u64 = 0;
     let mut total_down: u64 = 0;
     let mut prev_total_up: u64 = 0;
@@ -161,8 +142,8 @@ fn monitor_loop(recv: WdRecv, out_path: &str, stop_path: &str) {
         if Path::new(stop_path).exists() {
             break;
         }
-        if last_refresh.elapsed() >= Duration::from_millis(700) {
-            refresh_maps(&mut port_map, &mut names);
+        if last_refresh.elapsed() >= Duration::from_secs(5) {
+            local_ips = local_addresses();
             last_refresh = Instant::now();
         }
         let mut read_len: u32 = 0;
@@ -186,17 +167,10 @@ fn monitor_loop(recv: WdRecv, out_path: &str, stop_path: &str) {
         if len == 0 {
             continue;
         }
-        let outbound = packet_is_outbound(&address);
-        if let Some((proto, local_port)) = parse_local_port(&packet[..len], outbound) {
-            let pid = port_map.get(&(proto, local_port)).copied().unwrap_or(0);
-            let entry = stats.entry(pid).or_insert((0, 0));
-            if outbound {
-                entry.0 += len as u64;
-                total_up += len as u64;
-            } else {
-                entry.1 += len as u64;
-                total_down += len as u64;
-            }
+        if packet_direction(&packet[..len], &address, &local_ips) {
+            total_up += len as u64;
+        } else {
+            total_down += len as u64;
         }
 
         if last_write.elapsed() >= Duration::from_millis(500) {
@@ -204,30 +178,6 @@ fn monitor_loop(recv: WdRecv, out_path: &str, stop_path: &str) {
             let dt = now.duration_since(prev_write).as_secs_f64().max(0.001);
             let rate_up = total_up.saturating_sub(prev_total_up) as f64 / dt;
             let rate_down = total_down.saturating_sub(prev_total_down) as f64 / dt;
-            let mut processes: Vec<TrafficProcess> = stats
-                .iter()
-                .map(|(pid, (up, down))| {
-                    let (pu, pd) = prev_stats.get(pid).copied().unwrap_or((0, 0));
-                    let name = if *pid == 0 {
-                        "unknown".to_string()
-                    } else {
-                        names
-                            .get(pid)
-                            .cloned()
-                            .unwrap_or_else(|| format!("PID {pid}"))
-                    };
-                    TrafficProcess {
-                        pid: *pid,
-                        name,
-                        up: *up,
-                        down: *down,
-                        rate_up: up.saturating_sub(pu) as f64 / dt,
-                        rate_down: down.saturating_sub(pd) as f64 / dt,
-                    }
-                })
-                .collect();
-            processes.sort_by(|a, b| (b.up + b.down).cmp(&(a.up + a.down)));
-            processes.truncate(40);
             let snapshot = TrafficSnapshot {
                 timestamp_ms: chrono::Utc::now().timestamp_millis(),
                 uptime_secs: start.elapsed().as_secs(),
@@ -235,7 +185,6 @@ fn monitor_loop(recv: WdRecv, out_path: &str, stop_path: &str) {
                 total_down,
                 rate_up,
                 rate_down,
-                processes,
             };
             if let Ok(json) = serde_json::to_vec(&snapshot) {
                 let tmp = format!("{out_path}.tmp");
@@ -245,7 +194,6 @@ fn monitor_loop(recv: WdRecv, out_path: &str, stop_path: &str) {
             }
             prev_total_up = total_up;
             prev_total_down = total_down;
-            prev_stats = stats.clone();
             prev_write = now;
             last_write = now;
         }
@@ -259,127 +207,119 @@ fn packet_is_outbound(address: &[u8; 256]) -> bool {
     (flags >> 17) & 1 == 1
 }
 
-/// Returns (IP protocol, local port) for TCP/UDP packets.
-fn parse_local_port(packet: &[u8], outbound: bool) -> Option<(u8, u16)> {
+/// Enumerate the machine's unicast IPv4/IPv6 addresses. Direction is derived
+/// from these addresses: a packet whose source is local is upload, a packet
+/// whose destination is local is download. This is independent of WinDivert's
+/// Outbound flag, which can be lost when another handle re-injects traffic.
+fn local_addresses() -> Vec<IpAddr> {
+    let mut table: *mut MIB_UNICASTIPADDRESS_TABLE = std::ptr::null_mut();
+    let ret = unsafe { GetUnicastIpAddressTable(AF_UNSPEC, &mut table) };
+    if ret.0 != 0 || table.is_null() {
+        return Vec::new();
+    }
+    let mut addresses = Vec::new();
+    unsafe {
+        let table_ref = &*table;
+        let base = table_ref.Table.as_ptr();
+        for index in 0..table_ref.NumEntries as usize {
+            let row = &*base.add(index);
+            let socket_address = row.Address;
+            match socket_address.si_family {
+                AF_INET => {
+                    let raw = socket_address.Ipv4.sin_addr.S_un.S_addr;
+                    addresses.push(IpAddr::V4(Ipv4Addr::from(u32::from_be(raw))));
+                }
+                AF_INET6 => {
+                    let bytes = socket_address.Ipv6.sin6_addr.u.Byte;
+                    addresses.push(IpAddr::V6(Ipv6Addr::from(bytes)));
+                }
+                _ => {}
+            }
+        }
+        FreeMibTable(table as *const c_void);
+    }
+    addresses
+}
+
+fn parse_addresses(packet: &[u8]) -> Option<(IpAddr, IpAddr)> {
     if packet.is_empty() {
         return None;
     }
-    let version = packet[0] >> 4;
-    let (proto, l4_offset) = match version {
-        4 => {
-            if packet.len() < 20 {
-                return None;
-            }
-            let ihl = ((packet[0] & 0x0F) as usize) * 4;
-            if ihl < 20 || packet.len() < ihl + 4 {
-                return None;
-            }
-            (packet[9], ihl)
+    match packet[0] >> 4 {
+        4 if packet.len() >= 20 => {
+            let src = Ipv4Addr::new(packet[12], packet[13], packet[14], packet[15]);
+            let dst = Ipv4Addr::new(packet[16], packet[17], packet[18], packet[19]);
+            Some((IpAddr::V4(src), IpAddr::V4(dst)))
         }
-        6 => {
-            if packet.len() < 44 {
-                return None;
-            }
-            // IPv6 extension headers are not handled; such packets are skipped.
-            (packet[6], 40usize)
+        6 if packet.len() >= 40 => {
+            let mut src = [0u8; 16];
+            let mut dst = [0u8; 16];
+            src.copy_from_slice(&packet[8..24]);
+            dst.copy_from_slice(&packet[24..40]);
+            Some((
+                IpAddr::V6(Ipv6Addr::from(src)),
+                IpAddr::V6(Ipv6Addr::from(dst)),
+            ))
         }
-        _ => return None,
-    };
-    if proto != 6 && proto != 17 {
-        return None;
-    }
-    let src_port = u16::from_be_bytes([packet[l4_offset], packet[l4_offset + 1]]);
-    let dst_port = u16::from_be_bytes([packet[l4_offset + 2], packet[l4_offset + 3]]);
-    let local_port = if outbound { src_port } else { dst_port };
-    Some((proto, local_port))
-}
-
-fn refresh_maps(port_map: &mut HashMap<(u8, u16), u32>, names: &mut HashMap<u32, String>) {
-    port_map.clear();
-    fill_tcp(2, port_map); // AF_INET
-    fill_tcp(23, port_map); // AF_INET6
-    fill_udp(2, port_map);
-    fill_udp(23, port_map);
-    names.clear();
-    for process in service::process_list() {
-        names.insert(process.pid, process.name);
+        _ => None,
     }
 }
 
-fn fill_tcp(af: u32, port_map: &mut HashMap<(u8, u16), u32>) {
-    let mut size: u32 = 0;
-    unsafe {
-        GetExtendedTcpTable(None, &mut size, BOOL(0), af, TCP_TABLE_OWNER_PID_ALL, 0);
-        if size == 0 {
-            return;
-        }
-        let mut buf = vec![0u8; size as usize];
-        let ret = GetExtendedTcpTable(
-            Some(buf.as_mut_ptr() as *mut c_void),
-            &mut size,
-            BOOL(0),
-            af,
-            TCP_TABLE_OWNER_PID_ALL,
-            0,
-        );
-        if ret != 0 {
-            return;
-        }
-        let count = *(buf.as_ptr() as *const u32) as usize;
-        let mut ptr = buf.as_ptr().add(4);
-        if af == 2 {
-            for _ in 0..count {
-                let row = std::ptr::read_unaligned(ptr as *const MIB_TCPROW_OWNER_PID);
-                let port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
-                port_map.insert((6, port), row.dwOwningPid);
-                ptr = ptr.add(std::mem::size_of::<MIB_TCPROW_OWNER_PID>());
-            }
-        } else {
-            for _ in 0..count {
-                let row = std::ptr::read_unaligned(ptr as *const MIB_TCP6ROW_OWNER_PID);
-                let port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
-                port_map.insert((6, port), row.dwOwningPid);
-                ptr = ptr.add(std::mem::size_of::<MIB_TCP6ROW_OWNER_PID>());
-            }
+/// Prefer the local-address classification. The WinDivert Outbound flag is
+/// only a fallback for unusual packets (e.g. forwarded traffic).
+fn packet_direction(packet: &[u8], address: &[u8; 256], local_ips: &[IpAddr]) -> bool {
+    if let Some((src, dst)) = parse_addresses(packet) {
+        let src_local = local_ips.contains(&src);
+        let dst_local = local_ips.contains(&dst);
+        if src_local != dst_local {
+            return src_local;
         }
     }
+    packet_is_outbound(address)
 }
 
-fn fill_udp(af: u32, port_map: &mut HashMap<(u8, u16), u32>) {
-    let mut size: u32 = 0;
-    unsafe {
-        GetExtendedUdpTable(None, &mut size, BOOL(0), af, UDP_TABLE_OWNER_PID, 0);
-        if size == 0 {
-            return;
-        }
-        let mut buf = vec![0u8; size as usize];
-        let ret = GetExtendedUdpTable(
-            Some(buf.as_mut_ptr() as *mut c_void),
-            &mut size,
-            BOOL(0),
-            af,
-            UDP_TABLE_OWNER_PID,
-            0,
-        );
-        if ret != 0 {
-            return;
-        }
-        let count = *(buf.as_ptr() as *const u32) as usize;
-        let mut ptr = buf.as_ptr().add(4);
-        if af == 2 {
-            for _ in 0..count {
-                let row = std::ptr::read_unaligned(ptr as *const MIB_UDPROW_OWNER_PID);
-                let port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
-                port_map.insert((17, port), row.dwOwningPid);
-                ptr = ptr.add(std::mem::size_of::<MIB_UDPROW_OWNER_PID>());
-            }
-        } else {
-            for _ in 0..count {
-                let row = std::ptr::read_unaligned(ptr as *const MIB_UDP6ROW_OWNER_PID);
-                let port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
-                port_map.insert((17, port), row.dwOwningPid);
-                ptr = ptr.add(std::mem::size_of::<MIB_UDP6ROW_OWNER_PID>());
-            }
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ipv4_packet(src: [u8; 4], dst: [u8; 4]) -> Vec<u8> {
+        let mut packet = vec![0u8; 20];
+        packet[0] = 0x45; // IPv4, IHL 5
+        packet[12..16].copy_from_slice(&src);
+        packet[16..20].copy_from_slice(&dst);
+        packet
+    }
+
+    #[test]
+    fn upload_direction_uses_local_source_address() {
+        let local = vec![IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2))];
+        let address = [0u8; 256];
+        assert!(packet_direction(
+            &ipv4_packet([10, 0, 0, 2], [8, 8, 8, 8]),
+            &address,
+            &local
+        ));
+    }
+
+    #[test]
+    fn download_direction_uses_local_destination_address() {
+        let local = vec![IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2))];
+        let address = [0u8; 256];
+        assert!(!packet_direction(
+            &ipv4_packet([8, 8, 8, 8], [10, 0, 0, 2]),
+            &address,
+            &local
+        ));
+    }
+
+    #[test]
+    fn win_divert_flag_is_used_when_addresses_are_unknown() {
+        let mut address = [0u8; 256];
+        address[8..12].copy_from_slice(&(1u32 << 17).to_le_bytes());
+        assert!(packet_direction(
+            &ipv4_packet([10, 0, 0, 2], [8, 8, 8, 8]),
+            &address,
+            &[]
+        ));
     }
 }

@@ -199,15 +199,6 @@ export type Screen =
   | "logs"
   | "about";
 
-export interface TrafficProcess {
-  pid: number;
-  name: string;
-  up: number;
-  down: number;
-  rateUp: number;
-  rateDown: number;
-}
-
 export interface TrafficSnapshot {
   timestampMs: number;
   uptimeSecs: number;
@@ -215,5 +206,4 @@ export interface TrafficSnapshot {
   totalDown: number;
   rateUp: number;
   rateDown: number;
-  processes: TrafficProcess[];
 }
